@@ -2,6 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { playSound, triggerPerfectConfetti } from "@/lib/utils/helpers/effects";
 import {
   ActiveLessonFillBlank,
@@ -11,10 +12,11 @@ import {
 import {
   BookOpen,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Headphones,
   Lightbulb,
+  Maximize2,
+  MessageCircle,
+  Minimize2,
   Pause,
   Pencil,
   Play,
@@ -25,6 +27,7 @@ import {
   XCircle,
 } from "pulsoicon-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import QASection from "../qa";
 
 interface FillBlankLessonProps {
   lesson: ActiveLessonResponse;
@@ -36,6 +39,7 @@ interface FillBlankLessonProps {
   hasNext?: boolean;
   hasPrev?: boolean;
   previewMode?: boolean;
+  lessonAuthorId?: string | null;
 }
 
 function normalizeAnswer(val: string, caseSensitive: boolean): string {
@@ -72,11 +76,8 @@ export default function FillBlankLesson({
   fillBlank: fillBlankProp,
   onMarkCompleted,
   completedLessons,
-  onNext,
-  onPrev,
-  hasNext = false,
-  hasPrev = false,
   previewMode = false,
+  lessonAuthorId,
 }: FillBlankLessonProps) {
   const fillBlank = fillBlankProp ?? lesson.fill_blank ?? null;
   const blanks = useMemo(
@@ -92,6 +93,8 @@ export default function FillBlankLesson({
     {}
   );
   const [submitted, setSubmitted] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [qaOpen, setQaOpen] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -281,45 +284,41 @@ export default function FillBlankLesson({
 
   if (!fillBlank) {
     return (
-      <div className="rounded-[28px] border border-border bg-surface p-12 text-center shadow-[0_20px_40px_-14px_rgba(53,111,167,0.12)]">
-        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-3xl border border-accent-border bg-accent text-accent-foreground">
-          <Pencil className="h-8 w-8" />
+      <div className="flex h-full min-h-[360px] items-center justify-center p-6">
+        <div className="max-w-md rounded-[28px] border border-border bg-surface p-10 text-center shadow-xs">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-accent-border bg-accent text-accent-foreground">
+            <Pencil className="size-7" />
+          </div>
+          <h2 className="font-display text-xl font-bold text-foreground">
+            Nội dung bài Điền từ đang được cập nhật
+          </h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Giảng viên chưa hoàn tất đoạn văn và chỗ trống cho bài học này.
+          </p>
         </div>
-        <h2 className="font-display text-xl font-bold text-foreground">
-          Nội dung bài Điền từ đang được cập nhật
-        </h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Giảng viên chưa hoàn tất đoạn văn và chỗ trống cho bài học này.
-        </p>
       </div>
     );
   }
 
   const activeBlankObj = blankByIndex.get(activeBlankIdx);
-  const ringR = 34;
+  const ringR = 32;
   const ringC = 2 * Math.PI * ringR;
   const ringOffset = ringC - (scoreStats.percent / 100) * ringC;
 
   return (
-    <div className="space-y-6">
-      {/* ============================================================
-          1. COMPACT EDITORIAL HEADER + SLIM AUDIO BAR
-         ============================================================ */}
-      <section className="relative overflow-hidden rounded-[28px] border border-accent-border/80 bg-gradient-to-br from-accent/65 via-surface to-primary-light/50 p-5 shadow-[0_20px_44px_-16px_rgba(89,62,122,0.13)] sm:p-6">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/80 blur-3xl"
-        />
-
-        <div className="relative space-y-4">
-          {/* Hàng 1: Meta gọn + Nút gợi ý + Thanh tiến độ mượt */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-border bg-surface/90 px-3 py-1 font-bold text-accent-foreground">
+    <div className="h-full min-w-0 overflow-x-hidden overflow-y-auto bg-background lg:overflow-hidden">
+      <div className="flex min-h-full min-w-0 flex-col gap-3 p-3 pb-20 sm:p-4 sm:pb-20 lg:h-full lg:min-h-0 lg:pb-[4.75rem]">
+        {/* ============================================================
+            1. TOP STUDIO BAR GỌN GÀNG + AUDIO BAR (NẾU CÓ)
+           ============================================================ */}
+        <div className="shrink-0 space-y-2.5 rounded-[22px] border border-accent-border/80 bg-surface/95 px-4 py-2.5 shadow-2xs backdrop-blur-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-accent-border bg-accent px-3 py-1 text-xs font-bold text-accent-foreground">
                 {mode === "dictation" ? (
-                  <Headphones className="h-3.5 w-3.5" />
+                  <Headphones animated={false} className="size-3.5" aria-hidden="true" />
                 ) : (
-                  <Pencil className="h-3.5 w-3.5" />
+                  <Pencil animated={false} className="size-3.5" aria-hidden="true" />
                 )}
                 {mode === "typing"
                   ? "Điền từ · Gõ trực tiếp"
@@ -327,67 +326,73 @@ export default function FillBlankLesson({
                     ? "Điền từ · Chọn từ"
                     : "Nghe & Điền từ"}
               </span>
-              <span className="font-semibold text-muted-foreground">
-                {fillBlank.lang_code} · {blanks.length} chỗ trống
-              </span>
+              <h1 className="min-w-0 truncate font-display text-base font-bold text-foreground sm:text-lg">
+                {lesson.title}
+              </h1>
+              <Badge variant="outline" className="bg-background text-xs tabular-nums">
+                {filledCount}/{blanks.length} ô
+              </Badge>
               {isCompleted && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-success-border bg-success-bg px-2.5 py-0.5 font-semibold text-success-foreground">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                <Badge variant="success" size="sm">
                   Hoàn thành
-                </span>
+                </Badge>
               )}
             </div>
 
-            <div className="flex items-center gap-2.5">
-              {/* Thanh tiến độ nhỏ gọn thay cho dãy số 1..12 rối mắt */}
-              {blanks.length > 0 && (
-                <div className="flex items-center gap-2 rounded-full border border-white/80 bg-surface/90 px-3 py-1 text-xs font-bold text-primary shadow-2xs">
-                  <div className="h-1.5 w-16 overflow-hidden rounded-full bg-primary-light">
-                    <div
-                      className="h-full rounded-full bg-primary transition-all duration-300"
-                      style={{
-                        width: `${Math.round((filledCount / blanks.length) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  <span>
-                    {filledCount}/{blanks.length}
-                  </span>
-                </div>
-              )}
-
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {allowHint && !submitted && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={handleRevealHint}
-                  className="h-8 gap-1.5 rounded-full border-accent-vanilla-border bg-accent-vanilla/85 px-3 text-xs font-bold text-accent-vanilla-foreground hover:bg-accent-vanilla"
+                  leftIcon={<Lightbulb animated={false} className="size-3.5" />}
+                  className="h-9 rounded-full border-accent-vanilla-border bg-accent-vanilla/85 px-3 text-xs font-bold text-accent-vanilla-foreground hover:bg-accent-vanilla"
                 >
-                  <Lightbulb className="h-3.5 w-3.5" />
                   Gợi ý #{activeBlankIdx}
                 </Button>
               )}
+
+              {!previewMode && (
+                <button
+                  type="button"
+                  onClick={() => setQaOpen(true)}
+                  className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-bold text-muted-foreground transition-colors hover:border-primary-pastel hover:bg-primary-light/60 hover:text-primary"
+                >
+                  <MessageCircle animated={false} className="size-3.5" aria-hidden="true" />
+                  <span>Hỏi đáp</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setFocusMode((prev) => !prev)}
+                aria-pressed={focusMode}
+                title={focusMode ? "Hiện khay hỗ trợ" : "Tập trung đoạn văn"}
+                className={cn(
+                  "hidden min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-bold transition-colors lg:inline-flex",
+                  focusMode
+                    ? "border-primary bg-primary-light text-primary"
+                    : "border-border bg-surface text-muted-foreground hover:border-primary-pastel hover:bg-primary-light/60 hover:text-primary"
+                )}
+              >
+                {focusMode ? (
+                  <>
+                    <Minimize2 animated={false} className="size-3.5" aria-hidden="true" />
+                    <span>Hiện bảng hỗ trợ</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 animated={false} className="size-3.5" aria-hidden="true" />
+                    <span>Tập trung</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
-          {/* Hàng 2: Tiêu đề + 1 dòng hướng dẫn */}
-          <div className="space-y-1">
-            <h1 className="font-display text-xl font-bold leading-snug tracking-tight text-foreground sm:text-2xl">
-              {lesson.title}
-            </h1>
-            <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              {mode === "word_bank"
-                ? "Bấm chọn từ trong khay bên dưới để lắp vào các ô trống phù hợp."
-                : mode === "dictation"
-                  ? "Nghe giọng đọc bản xứ và điền chính xác các từ còn thiếu."
-                  : "Đọc mạch văn và điền từ còn thiếu (nhấn Enter để nhảy sang ô tiếp theo)."}
-            </p>
-          </div>
-
-          {/* Hàng 3: Thanh Audio siêu gọn 1 hàng (nếu bài có giọng đọc) */}
           {fillBlank.audio_url && (
-            <div className="rounded-2xl border border-white/90 bg-surface/90 px-3.5 py-2.5 shadow-2xs backdrop-blur-sm">
+            <div className="rounded-2xl border border-primary-pastel/70 bg-background/85 px-3 py-2">
               <audio
                 ref={audioRef}
                 src={fillBlank.audio_url}
@@ -400,21 +405,19 @@ export default function FillBlankLesson({
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
                 onEnded={() => setIsPlaying(false)}
-                onTimeUpdate={(e) =>
-                  setCurrentTimeSec(e.currentTarget.currentTime)
-                }
+                onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
               />
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={toggleAudio}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs transition hover:scale-105 hover:bg-primary-hover"
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xs transition hover:bg-primary-hover"
                   aria-label={isPlaying ? "Tạm dừng" : "Phát giọng đọc"}
                 >
                   {isPlaying ? (
-                    <Pause className="h-4 w-4" />
+                    <Pause animated={false} className="size-4" />
                   ) : (
-                    <Play className="ml-0.5 h-4 w-4" />
+                    <Play animated={false} className="ml-0.5 size-4" />
                   )}
                 </button>
 
@@ -422,28 +425,27 @@ export default function FillBlankLesson({
                   <button
                     type="button"
                     onClick={() => skipAudio(-5)}
-                    className="rounded-xl border border-border bg-background px-2.5 py-1 text-xs font-bold text-foreground hover:border-primary hover:text-primary"
+                    className="cursor-pointer rounded-xl border border-border bg-surface px-2.5 py-1 text-xs font-bold text-foreground hover:border-primary-pastel hover:text-primary"
                   >
                     -5s
                   </button>
                   <button
                     type="button"
                     onClick={() => skipAudio(5)}
-                    className="rounded-xl border border-border bg-background px-2.5 py-1 text-xs font-bold text-foreground hover:border-primary hover:text-primary"
+                    className="cursor-pointer rounded-xl border border-border bg-surface px-2.5 py-1 text-xs font-bold text-foreground hover:border-primary-pastel hover:text-primary"
                   >
                     +5s
                   </button>
                 </div>
 
-                {/* Scrubber bar mượt thay thế input range thô */}
-                <div className="flex min-w-[150px] flex-1 items-center gap-2.5">
+                <div className="flex min-w-[140px] flex-1 items-center gap-2">
                   <span className="w-9 text-right font-mono text-[11px] font-semibold text-primary">
                     {formatSeconds(currentTimeSec)}
                   </span>
                   <div className="relative flex h-5 flex-1 items-center">
                     <div className="h-2 w-full overflow-hidden rounded-full bg-primary-light">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#4A85BF] to-[#356FA7] transition-[width] duration-150"
+                        className="h-full rounded-full bg-primary transition-[width] duration-150"
                         style={{
                           width: `${
                             durationSec > 0
@@ -473,17 +475,18 @@ export default function FillBlankLesson({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-0.5 rounded-xl border border-border bg-background p-0.5">
+                <div className="flex items-center gap-0.5 rounded-xl border border-border bg-surface p-0.5">
                   {[0.75, 1, 1.25].map((rate) => (
                     <button
                       key={rate}
                       type="button"
                       onClick={() => setPlaybackRate(rate)}
-                      className={`rounded-lg px-2 py-1 text-xs font-bold transition ${
+                      className={cn(
+                        "cursor-pointer rounded-lg px-2 py-0.5 text-xs font-bold transition-colors",
                         playbackRate === rate
                           ? "bg-primary text-primary-foreground"
                           : "text-muted-foreground hover:text-foreground"
-                      }`}
+                      )}
                     >
                       {rate}x
                     </button>
@@ -493,379 +496,457 @@ export default function FillBlankLesson({
             </div>
           )}
         </div>
-      </section>
 
-      {/* ============================================================
-          2. KẾT QUẢ CHẤM ĐIỂM (SCORE RING SVG)
-         ============================================================ */}
-      {submitted && (
+        {/* ============================================================
+            2. FULL-VIEWPORT SPLIT WORKSPACE: TỜ BÀI ĐỌC | KHAY HỖ TRỢ
+           ============================================================ */}
         <div
-          className={`flex flex-col items-center justify-between gap-5 rounded-[28px] border p-6 shadow-xs sm:flex-row ${
-            scoreStats.passed
-              ? "border-success-border bg-gradient-to-r from-success-bg/85 via-surface to-primary-light/40"
-              : "border-warning-border bg-gradient-to-r from-warning-bg/85 via-surface to-secondary-light/35"
-          }`}
+          className={cn(
+            "grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-3.5",
+            focusMode ? "lg:grid-cols-1" : "lg:grid-cols-12"
+          )}
         >
-          <div className="flex items-center gap-5">
-            <div className="relative h-20 w-20 shrink-0">
-              <svg className="h-20 w-20 -rotate-90" viewBox="0 0 80 80">
-                <circle
-                  cx="40"
-                  cy="40"
-                  r={ringR}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="7"
-                  className="text-border/60"
-                />
-                <circle
-                  cx="40"
-                  cy="40"
-                  r={ringR}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="7"
-                  strokeLinecap="round"
-                  strokeDasharray={ringC}
-                  strokeDashoffset={ringOffset}
-                  className={
-                    scoreStats.passed
-                      ? "text-success-foreground transition-all duration-700"
-                      : "text-warning-foreground transition-all duration-700"
-                  }
-                />
-              </svg>
-              <span className="absolute inset-0 flex items-center justify-center text-base font-bold text-foreground">
-                {scoreStats.percent}%
-              </span>
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                {scoreStats.passed ? (
-                  <Star className="h-5 w-5 text-success-foreground" />
-                ) : (
-                  <XCircle className="h-5 w-5 text-warning-foreground" />
-                )}
-                <h2 className="font-display text-lg font-bold text-foreground sm:text-xl">
-                  {scoreStats.passed
-                    ? "Xuất sắc! Bạn đã hoàn thành bài Điền từ"
-                    : "Thử lại lần nữa sau khi xem giải thích nhé!"}
-                </h2>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Đúng{" "}
-                <strong className="text-foreground">
-                  {scoreStats.correct}/{scoreStats.total}
-                </strong>{" "}
-                chỗ trống · Ngưỡng đạt {passPercent}%.
-              </p>
-            </div>
-          </div>
-
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleRetry}
-            className="shrink-0 gap-2 rounded-2xl bg-surface px-5"
+          {/* CỘT TRÁI (8/12): TỜ GIẤY BIÊN TẬP ĐIỀN TỪ RỘNG THOÁNG */}
+          <div
+            className={cn(
+              "flex min-h-[420px] min-w-0 flex-col overflow-hidden rounded-[26px] border border-border bg-surface shadow-xs lg:h-full lg:min-h-0",
+              focusMode ? "mx-auto w-full max-w-4xl lg:col-span-1" : "lg:col-span-8"
+            )}
           >
-            <RotateCcw className="h-4 w-4" />
-            Làm lại bài tập
-          </Button>
-        </div>
-      )}
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5 sm:p-8">
+              {/* Kết quả chấm điểm */}
+              {submitted && (
+                <div
+                  className={cn(
+                    "flex flex-col items-center justify-between gap-4 rounded-2xl border p-4 sm:flex-row",
+                    scoreStats.passed
+                      ? "border-success-border bg-success-bg/65"
+                      : "border-warning-border bg-warning-bg/70"
+                  )}
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="relative h-16 w-16 shrink-0">
+                      <svg className="h-16 w-16 -rotate-90" viewBox="0 0 76 76">
+                        <circle
+                          cx="38"
+                          cy="38"
+                          r={ringR}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="6"
+                          className="text-border/60"
+                        />
+                        <circle
+                          cx="38"
+                          cy="38"
+                          r={ringR}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="6"
+                          strokeLinecap="round"
+                          strokeDasharray={ringC}
+                          strokeDashoffset={ringOffset}
+                          className={
+                            scoreStats.passed
+                              ? "text-success-foreground transition-all duration-700"
+                              : "text-warning-foreground transition-all duration-700"
+                          }
+                        />
+                      </svg>
+                      <span className="absolute inset-0 flex items-center justify-center text-sm font-bold text-foreground tabular-nums">
+                        {scoreStats.percent}%
+                      </span>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        {scoreStats.passed ? (
+                          <Star animated={false} className="size-4 text-success-foreground" />
+                        ) : (
+                          <XCircle animated={false} className="size-4 text-warning-foreground" />
+                        )}
+                        <h2 className="font-display text-base font-bold text-foreground sm:text-lg">
+                          {scoreStats.passed
+                            ? "Xuất sắc! Bạn đã hoàn thành bài Điền từ"
+                            : "Thử lại lần nữa sau khi xem giải thích nhé!"}
+                        </h2>
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Đúng{" "}
+                        <strong className="text-foreground">
+                          {scoreStats.correct}/{scoreStats.total}
+                        </strong>{" "}
+                        chỗ trống · Ngưỡng đạt {passPercent}%.
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRetry}
+                    leftIcon={<RotateCcw animated={false} className="size-3.5" />}
+                    className="shrink-0 rounded-full bg-surface px-4"
+                  >
+                    Làm lại
+                  </Button>
+                </div>
+              )}
 
-      {/* ============================================================
-          3. KHAY TỪ NAM CHÂM (MAGNETIC WORD TILES — WORD BANK)
-         ============================================================ */}
-      {mode === "word_bank" && !submitted && wordBankItems.length > 0 && (
-        <div className="rounded-[26px] border border-primary-pastel bg-gradient-to-br from-primary-light/65 via-surface to-accent/25 p-5 shadow-xs">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
-                {activeBlankIdx}
-              </span>
-              <p className="text-xs font-bold text-primary">
-                Ngân hàng từ · Chọn thẻ để điền vào ô #{activeBlankIdx}
-              </p>
+              {/* Gợi ý ô đang chọn */}
+              {!submitted &&
+                allowHint &&
+                activeBlankObj &&
+                revealedHints[activeBlankObj.index] && (
+                  <div className="flex items-center gap-3 rounded-2xl border border-accent-vanilla-border bg-accent-vanilla/75 px-4 py-3 text-sm text-accent-vanilla-foreground">
+                    <Lightbulb animated={false} className="size-5 shrink-0" />
+                    <span>
+                      <strong>Gợi ý ô #{activeBlankObj.index}:</strong>{" "}
+                      {activeBlankObj.hint ||
+                        `Từ bắt đầu bằng "${(activeBlankObj.answers?.[0] || "").slice(0, 1)}" (${(activeBlankObj.answers?.[0] || "").length} ký tự)`}
+                      {activeBlankObj.part_of_speech
+                        ? ` · ${activeBlankObj.part_of_speech}`
+                        : ""}
+                    </span>
+                  </div>
+                )}
+
+              {/* Đoạn văn có chỗ trống */}
+              <div className="whitespace-pre-wrap text-[17px] leading-[2.7] text-foreground sm:text-[19px] sm:leading-[2.85]">
+                {segments.map((seg, i) => {
+                  if (seg.type === "text") {
+                    return <span key={i}>{seg.content}</span>;
+                  }
+                  const b = blankByIndex.get(seg.index);
+                  const val = values[seg.index] || "";
+                  const isCorrect = submitted ? checkBlankCorrect(seg.index) : false;
+                  const expectedLen = Math.max(
+                    10,
+                    Math.min(28, (b?.answers?.[0]?.length || 10) + 4)
+                  );
+
+                  if (mode === "word_bank") {
+                    return (
+                      <span
+                        key={i}
+                        className="mx-1.5 inline-flex items-center gap-1.5 align-baseline"
+                      >
+                        <button
+                          type="button"
+                          disabled={submitted}
+                          onClick={() => {
+                            if (val) {
+                              setValues((prev) => ({ ...prev, [seg.index]: "" }));
+                              setActiveBlankIdx(seg.index);
+                            } else {
+                              setActiveBlankIdx(seg.index);
+                            }
+                          }}
+                          className={cn(
+                            "inline-flex min-w-[96px] cursor-pointer items-center justify-center gap-1.5 rounded-2xl border-2 border-b-[3px] px-3.5 py-0.5 text-base font-bold transition-all disabled:cursor-default",
+                            submitted
+                              ? isCorrect
+                                ? "border-success-border bg-success-bg text-success-foreground"
+                                : "border-destructive-border bg-destructive-bg text-destructive-foreground line-through"
+                              : activeBlankIdx === seg.index
+                                ? "border-primary bg-primary-light/85 text-primary ring-4 ring-primary-pastel/70"
+                                : val
+                                  ? "border-primary-pastel bg-primary-light/40 text-foreground hover:border-primary"
+                                  : "border-dashed border-primary-pastel bg-background/80 text-muted-foreground hover:border-primary"
+                          )}
+                        >
+                          <span className="text-[11px] opacity-60">{seg.index}</span>
+                          <span>{val || "______"}</span>
+                        </button>
+                        {submitted && !isCorrect && b?.answers?.[0] && (
+                          <span className="rounded-xl border border-success-border bg-success-bg px-2.5 py-0.5 text-sm font-bold text-success-foreground">
+                            {b.answers[0]}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  }
+
+                  return (
+                    <span
+                      key={i}
+                      className="mx-1.5 inline-flex items-center gap-1.5 align-baseline"
+                    >
+                      <span className="relative inline-flex items-center">
+                        <span className="pointer-events-none absolute -top-2.5 left-2 rounded-full bg-primary-light px-1.5 text-[10px] font-bold leading-4 text-primary">
+                          {seg.index}
+                        </span>
+                        <input
+                          ref={(el) => {
+                            inputRefs.current[seg.index] = el;
+                          }}
+                          type="text"
+                          value={val}
+                          disabled={submitted}
+                          onFocus={() => setActiveBlankIdx(seg.index)}
+                          onChange={(e) =>
+                            setValues((prev) => ({
+                              ...prev,
+                              [seg.index]: e.target.value,
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              const pos = blanks.findIndex(
+                                (x) => x.index === seg.index
+                              );
+                              const next = blanks[pos + 1];
+                              if (next) inputRefs.current[next.index]?.focus();
+                            }
+                          }}
+                          placeholder="······"
+                          style={{ width: `${expectedLen}ch` }}
+                          className={cn(
+                            "rounded-2xl border-2 px-3 py-1 text-center text-base font-bold outline-none transition-all",
+                            submitted
+                              ? isCorrect
+                                ? "border-success-border bg-success-bg text-success-foreground"
+                                : "border-destructive-border bg-destructive-bg text-destructive-foreground"
+                              : activeBlankIdx === seg.index
+                                ? "border-primary bg-primary-light/45 text-foreground ring-4 ring-primary-pastel/70"
+                                : "border-border bg-background/70 text-foreground hover:border-primary/60"
+                          )}
+                        />
+                      </span>
+                      {submitted && !isCorrect && b?.answers?.[0] && (
+                        <span className="rounded-xl border border-success-border bg-success-bg px-2.5 py-0.5 text-sm font-bold text-success-foreground">
+                          {b.answers[0]}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+
+              {/* Bản dịch tiếng Việt sau khi nộp bài */}
+              {submitted && fillBlank.translation && (
+                <div className="space-y-2 rounded-2xl border border-primary-pastel bg-primary-light/45 p-5">
+                  <div className="flex items-center gap-2 text-primary">
+                    <BookOpen animated={false} className="size-4" />
+                    <h3 className="text-sm font-bold">Bản dịch tiếng Việt</h3>
+                  </div>
+                  <p className="whitespace-pre-wrap text-sm leading-7 text-foreground">
+                    {fillBlank.translation}
+                  </p>
+                </div>
+              )}
             </div>
-            {filledCount > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setValues({});
-                  setActiveBlankIdx(blanks[0]?.index ?? 1);
-                }}
-                className="inline-flex items-center gap-1 rounded-xl border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted-foreground hover:border-destructive-border hover:text-destructive-foreground"
-              >
-                <X className="h-3.5 w-3.5" />
-                Xóa tất cả
-              </button>
+
+            {/* Footer Nộp bài ghim sát đáy */}
+            {blanks.length > 0 && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-surface/95 px-4 py-3 sm:px-6">
+                <span className="text-xs font-semibold text-muted-foreground tabular-nums">
+                  Đã điền{" "}
+                  <strong className="text-foreground">
+                    {filledCount}/{blanks.length}
+                  </strong>{" "}
+                  chỗ trống ·{" "}
+                  {mode === "typing"
+                    ? "Nhấn Enter để nhảy sang ô tiếp theo"
+                    : mode === "word_bank"
+                      ? "Chọn từ ở khay bên phải để điền"
+                      : "Nghe audio và điền từ còn thiếu"}
+                </span>
+                {!submitted ? (
+                  <Button
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={filledCount === 0}
+                    leftIcon={<CheckCircle2 animated={false} className="size-4" />}
+                    className="rounded-full px-6"
+                  >
+                    Kiểm tra &amp; Chấm điểm
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleRetry}
+                    leftIcon={<RotateCcw animated={false} className="size-4" />}
+                    className="rounded-full px-5"
+                  >
+                    Làm lại bài tập
+                  </Button>
+                )}
+              </div>
             )}
           </div>
 
-          <div className="flex flex-wrap gap-2.5">
-            {(() => {
-              const remaining = new Map(usedWordCounts);
-              return wordBankItems.map((item) => {
-                const usedCount = remaining.get(item.word) || 0;
-                const isUsed = usedCount > 0;
-                if (isUsed) remaining.set(item.word, usedCount - 1);
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    disabled={isUsed}
-                    onClick={() => handlePickWordBank(item.word)}
-                    className={`rounded-2xl border border-b-[3px] px-4 py-2 text-sm font-semibold transition-all ${
-                      isUsed
-                        ? "cursor-not-allowed border-border/50 bg-background/60 text-muted-foreground/40 line-through"
-                        : "border-primary-pastel bg-surface text-foreground shadow-xs hover:-translate-y-0.5 hover:border-primary hover:bg-primary-light hover:text-primary active:translate-y-0"
-                    }`}
-                  >
-                    {item.word}
-                  </button>
-                );
-              });
-            })()}
-          </div>
-        </div>
-      )}
-
-      {/* Thẻ gợi ý nổi cho ô đang chọn */}
-      {!submitted &&
-        allowHint &&
-        activeBlankObj &&
-        revealedHints[activeBlankObj.index] && (
-          <div className="flex items-center gap-3 rounded-2xl border border-accent-vanilla-border bg-accent-vanilla/75 px-5 py-3 text-sm text-accent-vanilla-foreground shadow-xs">
-            <Lightbulb className="h-5 w-5 shrink-0" />
-            <span>
-              <strong>Gợi ý ô #{activeBlankObj.index}:</strong>{" "}
-              {activeBlankObj.hint ||
-                `Từ bắt đầu bằng "${(activeBlankObj.answers?.[0] || "").slice(0, 1)}" (${(activeBlankObj.answers?.[0] || "").length} ký tự)`}
-              {activeBlankObj.part_of_speech
-                ? ` · ${activeBlankObj.part_of_speech}`
-                : ""}
-            </span>
-          </div>
-        )}
-
-      {/* ============================================================
-          4. TỜ GIẤY BIÊN TẬP (EDITORIAL READING SHEET)
-         ============================================================ */}
-      <div className="rounded-[30px] border border-border bg-surface p-6 shadow-[0_20px_48px_-16px_rgba(53,111,167,0.12)] sm:p-10">
-        <div className="whitespace-pre-wrap text-[17px] leading-[2.7] text-foreground sm:text-[19px] sm:leading-[2.85]">
-          {segments.map((seg, i) => {
-            if (seg.type === "text") {
-              return <span key={i}>{seg.content}</span>;
-            }
-            const b = blankByIndex.get(seg.index);
-            const val = values[seg.index] || "";
-            const isCorrect = submitted ? checkBlankCorrect(seg.index) : false;
-            const expectedLen = Math.max(
-              10,
-              Math.min(28, (b?.answers?.[0]?.length || 10) + 4)
-            );
-
-            if (mode === "word_bank") {
-              return (
-                <span
-                  key={i}
-                  className="mx-1.5 inline-flex items-center gap-1.5 align-baseline"
-                >
-                  <button
-                    type="button"
-                    disabled={submitted}
-                    onClick={() => {
-                      if (val) {
-                        setValues((prev) => ({ ...prev, [seg.index]: "" }));
-                        setActiveBlankIdx(seg.index);
-                      } else {
-                        setActiveBlankIdx(seg.index);
-                      }
-                    }}
-                    className={`inline-flex min-w-[96px] items-center justify-center gap-1.5 rounded-2xl border-2 border-b-[3px] px-3.5 py-0.5 text-base font-bold transition-all ${
-                      submitted
-                        ? isCorrect
-                          ? "border-success-border bg-success-bg text-success-foreground"
-                          : "border-destructive-border bg-destructive-bg text-destructive-foreground line-through"
-                        : activeBlankIdx === seg.index
-                          ? "border-primary bg-primary-light/85 text-primary ring-4 ring-primary-pastel/70"
-                          : val
-                            ? "border-primary-pastel bg-primary-light/40 text-foreground hover:border-primary"
-                            : "border-dashed border-primary-pastel bg-background/80 text-muted-foreground hover:border-primary"
-                    }`}
-                  >
-                    <span className="text-[11px] opacity-60">{seg.index}</span>
-                    <span>{val || "______"}</span>
-                  </button>
-                  {submitted && !isCorrect && b?.answers?.[0] && (
-                    <span className="rounded-xl border border-success-border bg-success-bg px-2.5 py-0.5 text-sm font-bold text-success-foreground">
-                      {b.answers[0]}
-                    </span>
-                  )}
-                </span>
-              );
-            }
-
-            return (
-              <span
-                key={i}
-                className="mx-1.5 inline-flex items-center gap-1.5 align-baseline"
-              >
-                <span className="relative inline-flex items-center">
-                  <span className="pointer-events-none absolute -top-2.5 left-2 rounded-full bg-primary-light px-1.5 text-[10px] font-bold leading-4 text-primary">
-                    {seg.index}
-                  </span>
-                  <input
-                    ref={(el) => {
-                      inputRefs.current[seg.index] = el;
-                    }}
-                    type="text"
-                    value={val}
-                    disabled={submitted}
-                    onFocus={() => setActiveBlankIdx(seg.index)}
-                    onChange={(e) =>
-                      setValues((prev) => ({
-                        ...prev,
-                        [seg.index]: e.target.value,
-                      }))
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        const pos = blanks.findIndex(
-                          (x) => x.index === seg.index
-                        );
-                        const next = blanks[pos + 1];
-                        if (next) inputRefs.current[next.index]?.focus();
-                      }
-                    }}
-                    placeholder="······"
-                    style={{ width: `${expectedLen}ch` }}
-                    className={`rounded-2xl border-2 px-3 py-1 text-center text-base font-bold outline-none transition-all ${
-                      submitted
-                        ? isCorrect
-                          ? "border-success-border bg-success-bg text-success-foreground"
-                          : "border-destructive-border bg-destructive-bg text-destructive-foreground"
-                        : activeBlankIdx === seg.index
-                          ? "border-primary bg-primary-light/45 text-foreground ring-4 ring-primary-pastel/70"
-                          : "border-border bg-background/70 text-foreground hover:border-primary/60"
-                    }`}
-                  />
-                </span>
-                {submitted && !isCorrect && b?.answers?.[0] && (
-                  <span className="rounded-xl border border-success-border bg-success-bg px-2.5 py-0.5 text-sm font-bold text-success-foreground">
-                    {b.answers[0]}
-                  </span>
-                )}
-              </span>
-            );
-          })}
-        </div>
-
-        {/* Footer hành động */}
-        {!submitted && blanks.length > 0 && (
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border/80 pt-5">
-            <span className="text-xs font-medium text-muted-foreground">
-              Đã điền{" "}
-              <strong className="text-foreground">
-                {filledCount}/{blanks.length}
-              </strong>{" "}
-              chỗ trống
-            </span>
-            <Button
-              type="button"
-              onClick={handleSubmit}
-              disabled={filledCount === 0}
-              className="gap-2 rounded-2xl px-7"
+          {/* CỘT PHẢI (4/12): KHAY TỪ NAM CHÂM / BẢN ĐỒ Ô TRỐNG / PHÂN TÍCH ĐÁP ÁN */}
+          {!focusMode && (
+            <aside
+              data-learning-info
+              className="flex min-h-[300px] min-w-0 flex-col overflow-hidden rounded-[26px] border border-border bg-surface shadow-xs lg:col-span-4 lg:h-full lg:min-h-0"
             >
-              <CheckCircle2 className="h-4 w-4" />
-              Kiểm tra &amp; Chấm điểm
-            </Button>
-          </div>
-        )}
+              <div className="shrink-0 border-b border-border bg-gradient-to-r from-accent/45 via-surface to-primary-light/40 px-5 py-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-foreground">
+                      {submitted
+                        ? "Phân tích đáp án chi tiết"
+                        : mode === "word_bank"
+                          ? "Ngân hàng từ (Word Bank)"
+                          : "Danh sách chỗ trống"}
+                    </h2>
+                    <p className="text-[11px] text-muted-foreground">
+                      {submitted
+                        ? "Xem giải thích ngữ pháp & từ vựng từng ô"
+                        : mode === "word_bank"
+                          ? `Đang chọn ô #${activeBlankIdx} — chạm thẻ từ để điền`
+                          : "Chạm vào số ô để nhảy nhanh"}
+                    </p>
+                  </div>
+                  {!submitted && filledCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setValues({});
+                        setActiveBlankIdx(blanks[0]?.index ?? 1);
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-semibold text-muted-foreground hover:border-destructive-border hover:text-destructive-foreground"
+                    >
+                      <X animated={false} className="size-3" />
+                      <span>Xóa hết</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+                {/* Khay ngân hàng từ (khi mode === word_bank và chưa nộp) */}
+                {!submitted && mode === "word_bank" && wordBankItems.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {(() => {
+                      const remaining = new Map(usedWordCounts);
+                      return wordBankItems.map((item) => {
+                        const usedCount = remaining.get(item.word) || 0;
+                        const isUsed = usedCount > 0;
+                        if (isUsed) remaining.set(item.word, usedCount - 1);
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            disabled={isUsed}
+                            onClick={() => handlePickWordBank(item.word)}
+                            className={cn(
+                              "cursor-pointer rounded-2xl border border-b-[3px] px-3.5 py-2 text-sm font-semibold transition-all",
+                              isUsed
+                                ? "cursor-not-allowed border-border/50 bg-background/60 text-muted-foreground/40 line-through"
+                                : "border-primary-pastel bg-surface text-foreground shadow-2xs hover:-translate-y-0.5 hover:border-primary hover:bg-primary-light hover:text-primary"
+                            )}
+                          >
+                            {item.word}
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
+                )}
+
+                {/* Bản đồ nhảy nhanh từng ô trống (trước khi nộp) */}
+                {!submitted && (
+                  <div className="space-y-2.5 border-t border-border/70 pt-3 first:border-t-0 first:pt-0">
+                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-wide">
+                      Tiến độ các ô ({filledCount}/{blanks.length})
+                    </p>
+                    <div className="grid grid-cols-4 gap-2">
+                      {blanks.map((b) => {
+                        const val = (values[b.index] || "").trim();
+                        const isCur = activeBlankIdx === b.index;
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveBlankIdx(b.index);
+                              inputRefs.current[b.index]?.focus();
+                            }}
+                            className={cn(
+                              "flex h-10 cursor-pointer items-center justify-center rounded-xl border text-xs font-bold tabular-nums transition-colors",
+                              isCur
+                                ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                                : val
+                                  ? "border-primary-pastel bg-primary-light text-primary"
+                                  : "border-border bg-background text-muted-foreground hover:border-primary-pastel"
+                            )}
+                          >
+                            #{b.index}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Phân tích chi tiết từng ô sau khi nộp bài */}
+                {submitted && (
+                  <div className="space-y-2.5">
+                    {blanks.map((b) => {
+                      const ok = checkBlankCorrect(b.index);
+                      return (
+                        <div
+                          key={b.id}
+                          className={cn(
+                            "rounded-2xl border p-3.5 text-xs",
+                            ok
+                              ? "border-success-border bg-success-bg/45"
+                              : "border-destructive-border/70 bg-destructive-bg/40"
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-surface font-bold text-primary shadow-2xs tabular-nums">
+                              {b.index}
+                            </span>
+                            <span className="text-sm font-bold text-foreground">
+                              {b.answers.join(" / ")}
+                            </span>
+                            {b.part_of_speech && (
+                              <Badge variant="outline" size="sm">
+                                {b.part_of_speech}
+                              </Badge>
+                            )}
+                          </div>
+                          <p
+                            className={cn(
+                              "mt-1.5 font-semibold",
+                              ok ? "text-success-foreground" : "text-destructive-foreground"
+                            )}
+                          >
+                            {ok
+                              ? "Chính xác"
+                              : `Bạn điền: "${values[b.index] || "(chưa điền)"}"`}
+                          </p>
+                          {b.explanation && (
+                            <p className="mt-1.5 leading-relaxed text-muted-foreground">
+                              {b.explanation}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </aside>
+          )}
+        </div>
       </div>
 
-      {/* ============================================================
-          5. BẢN DỊCH SONG HÀNH & GIẢI THÍCH CHI TIẾT
-         ============================================================ */}
-      {submitted && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {fillBlank.translation && (
-            <div className="space-y-3 rounded-[26px] border border-primary-pastel bg-gradient-to-br from-primary-light/60 via-surface to-surface p-6 lg:col-span-5">
-              <div className="flex items-center gap-2 text-primary">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-primary-light">
-                  <BookOpen className="h-4 w-4" />
-                </span>
-                <h2 className="text-sm font-bold">Bản dịch tiếng Việt</h2>
-              </div>
-              <p className="whitespace-pre-wrap text-sm leading-7 text-foreground">
-                {fillBlank.translation}
-              </p>
-            </div>
-          )}
-
-          <div
-            className={`space-y-4 rounded-[26px] border border-border bg-surface p-6 ${
-              fillBlank.translation ? "lg:col-span-7" : "lg:col-span-12"
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-                <Volume2 className="h-4 w-4" />
-              </span>
-              <h2 className="text-sm font-bold text-foreground">
-                Phân tích đáp án từng chỗ trống
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {blanks.map((b) => {
-                const ok = checkBlankCorrect(b.index);
-                return (
-                  <div
-                    key={b.id}
-                    className={`rounded-2xl border p-4 text-xs transition ${
-                      ok
-                        ? "border-success-border bg-success-bg/45"
-                        : "border-destructive-border/70 bg-destructive-bg/40"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-surface font-bold text-primary shadow-xs">
-                        {b.index}
-                      </span>
-                      <span className="text-sm font-bold text-foreground">
-                        {b.answers.join(" / ")}
-                      </span>
-                      {b.part_of_speech && (
-                        <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                          {b.part_of_speech}
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className={`mt-1.5 font-semibold ${
-                        ok
-                          ? "text-success-foreground"
-                          : "text-destructive-foreground"
-                      }`}
-                    >
-                      {ok
-                        ? "✓ Chính xác"
-                        : `✗ Bạn điền: "${values[b.index] || "(chưa điền)"}"`}
-                    </p>
-                    {b.explanation && (
-                      <p className="mt-1.5 leading-relaxed text-muted-foreground">
-                        {b.explanation}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+      {/* Phòng Hỏi đáp Full màn hình 100vw × 100dvh */}
+      {qaOpen && (
+        <QASection
+          lessonId={lesson.id}
+          lessonTitle={lesson.title}
+          lessonAuthorId={lessonAuthorId}
+          isModal
+          fullScreen
+          onClose={() => setQaOpen(false)}
+        />
       )}
     </div>
   );

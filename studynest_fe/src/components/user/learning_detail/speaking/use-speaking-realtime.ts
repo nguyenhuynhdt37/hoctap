@@ -33,9 +33,13 @@ interface RealtimeResources {
   ws?: WebSocket;
   setupTimer?: ReturnType<typeof setTimeout>;
   pingTimer?: ReturnType<typeof setInterval>;
+  playbackEndTimer?: ReturnType<typeof setTimeout>;
   context?: AudioContext;
+  workletLoaded: boolean;
   stream?: MediaStream;
+  micSource?: MediaStreamAudioSourceNode;
   recorder?: AudioWorkletNode;
+  silenceGain?: GainNode;
   analyser?: AnalyserNode;
   raf?: number;
   playback: Set<AudioBufferSourceNode>;
@@ -49,11 +53,50 @@ interface RealtimeResources {
 const createEmptyResources = (): RealtimeResources => ({
   playback: new Set(),
   nextPlay: 0,
+  workletLoaded: false,
   ready: false,
   muted: false,
   micAvailable: false,
   stopped: false,
 });
+
+function hasLiveAudioTrack(stream?: MediaStream): boolean {
+  if (!stream) return false;
+  return stream.getAudioTracks().some((t) => t.readyState === "live");
+}
+
+function detachMicChain(r: RealtimeResources) {
+  r.stream?.getTracks().forEach((t) => {
+    t.onended = null;
+    try {
+      t.stop();
+    } catch {
+      // already stopped
+    }
+  });
+  r.stream = undefined;
+  try {
+    r.micSource?.disconnect();
+  } catch {
+    // ignore
+  }
+  r.micSource = undefined;
+  if (r.recorder) {
+    r.recorder.port.onmessage = null;
+    try {
+      r.recorder.disconnect();
+    } catch {
+      // ignore
+    }
+    r.recorder = undefined;
+  }
+  try {
+    r.silenceGain?.disconnect();
+  } catch {
+    // ignore
+  }
+  r.silenceGain = undefined;
+}
 
 export function useSpeakingRealtime(
   lessonId: string | undefined,
@@ -84,8 +127,13 @@ export function useSpeakingRealtime(
   }, []);
 
   const clearPlayback = useCallback((r: RealtimeResources) => {
+    if (r.playbackEndTimer) {
+      clearTimeout(r.playbackEndTimer);
+      r.playbackEndTimer = undefined;
+    }
     for (const node of r.playback) {
       try {
+        node.onended = null;
         node.stop();
       } catch {
         // already stopped
@@ -95,19 +143,184 @@ export function useSpeakingRealtime(
     r.nextPlay = r.context?.currentTime ?? 0;
   }, []);
 
+  const scheduleListeningFallback = useCallback(
+    (r: RealtimeResources) => {
+      if (r.playbackEndTimer) {
+        clearTimeout(r.playbackEndTimer);
+        r.playbackEndTimer = undefined;
+      }
+      const ctx = r.context;
+      if (!ctx || r.stopped) return;
+      const remainingMs = Math.max(250, (r.nextPlay - ctx.currentTime) * 1000 + 500);
+      r.playbackEndTimer = setTimeout(() => {
+        if (r.stopped) return;
+        const curTime = r.context?.currentTime ?? 0;
+        if (
+          stateRef.current === "speaking" &&
+          (r.playback.size === 0 || curTime >= r.nextPlay - 0.05)
+        ) {
+          r.playback.clear();
+          updateCallState("listening");
+        }
+      }, remainingMs);
+    },
+    [updateCallState]
+  );
+
+  const attachMicStream = useCallback(
+    async (r: RealtimeResources): Promise<boolean> => {
+      if (r.stopped) return false;
+      if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
+        r.micAvailable = false;
+        r.muted = true;
+        setMicAvailable(false);
+        setMuted(true);
+        return false;
+      }
+
+      try {
+        let context = r.context;
+        if (!context || context.state === "closed") {
+          context = new AudioContext();
+          r.context = context;
+          r.workletLoaded = false;
+          const analyser = context.createAnalyser();
+          analyser.fftSize = 256;
+          r.analyser = analyser;
+        }
+        if (context.state === "suspended") {
+          await context.resume();
+        }
+        if (!r.analyser) {
+          const analyser = context.createAnalyser();
+          analyser.fftSize = 256;
+          r.analyser = analyser;
+        }
+
+        detachMicChain(r);
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        });
+        if (r.stopped) {
+          stream.getTracks().forEach((t) => t.stop());
+          return false;
+        }
+
+        r.stream = stream;
+        stream.getAudioTracks().forEach((track) => {
+          track.enabled = true;
+          track.onended = () => {
+            if (r.stopped || r.stream !== stream) return;
+            r.micAvailable = false;
+            r.muted = true;
+            setMicAvailable(false);
+            setMuted(true);
+            setError(
+              "Micro vừa tạm ngắt bởi thiết bị — bấm nút Bật Micro để kết nối lại ngay."
+            );
+          };
+        });
+
+        const micSource = context.createMediaStreamSource(stream);
+        r.micSource = micSource;
+        micSource.connect(r.analyser);
+
+        if (!r.workletLoaded) {
+          await context.audioWorklet.addModule("/audio/tutor-recorder.js?v=4");
+          r.workletLoaded = true;
+        }
+        if (r.stopped) return false;
+
+        // threshold: 0 preserves 100% of spoken syllables for Qwen server_vad
+        const recorder = new AudioWorkletNode(context, "tutor-recorder", {
+          processorOptions: { threshold: 0 },
+        });
+        r.recorder = recorder;
+        micSource.connect(recorder);
+
+        const silence = context.createGain();
+        silence.gain.value = 0;
+        r.silenceGain = silence;
+        recorder.connect(silence).connect(context.destination);
+
+        recorder.port.onmessage = (ev: MessageEvent<ArrayBuffer>) => {
+          const ws = r.ws;
+          if (
+            r.stopped ||
+            !r.ready ||
+            r.muted ||
+            !(ev.data instanceof ArrayBuffer) ||
+            !ws ||
+            ws.readyState !== WebSocket.OPEN
+          ) {
+            return;
+          }
+          if (ws.bufferedAmount > 96000) return;
+
+          // Nếu AI đã phát xong audio mà state vẫn kẹt ở "speaking", tự giải phóng về "listening"
+          if (stateRef.current === "speaking") {
+            const curTime = r.context?.currentTime ?? 0;
+            if (r.playback.size === 0 || curTime >= r.nextPlay + 0.15) {
+              r.playback.clear();
+              bargeInHoldRef.current = 0;
+              updateCallState("listening");
+              ws.send(ev.data);
+              return;
+            }
+            // Ngăn echo từ loa laptop kích hoạt nhầm khi AI đang nói, vẫn hỗ trợ ngắt lời tự nhiên
+            const pcm = new Int16Array(ev.data);
+            let sumSq = 0;
+            for (let i = 0; i < pcm.length; i++) {
+              const norm = pcm[i] / 32768;
+              sumSq += norm * norm;
+            }
+            const rms = Math.sqrt(sumSq / Math.max(1, pcm.length));
+            if (rms >= 0.032) {
+              bargeInHoldRef.current = 8;
+            }
+            if (bargeInHoldRef.current > 0) {
+              bargeInHoldRef.current -= 1;
+              ws.send(ev.data);
+            }
+            return;
+          }
+
+          bargeInHoldRef.current = 0;
+          ws.send(ev.data);
+        };
+
+        r.micAvailable = true;
+        r.muted = false;
+        setMicAvailable(true);
+        setMuted(false);
+        setError(null);
+        return true;
+      } catch {
+        r.micAvailable = false;
+        r.muted = true;
+        setMicAvailable(false);
+        setMuted(true);
+        return false;
+      }
+    },
+    [updateCallState]
+  );
+
   const cleanup = useCallback(
     (r: RealtimeResources, keepAudioContextForReplay = false) => {
       r.stopped = true;
       r.ready = false;
       if (r.setupTimer) clearTimeout(r.setupTimer);
       if (r.pingTimer) clearInterval(r.pingTimer);
+      if (r.playbackEndTimer) clearTimeout(r.playbackEndTimer);
       if (r.raf !== undefined) cancelAnimationFrame(r.raf);
-      r.stream?.getTracks().forEach((t) => t.stop());
-      try {
-        r.recorder?.disconnect();
-      } catch {
-        // ignore
-      }
+      detachMicChain(r);
       clearPlayback(r);
       if (r.ws?.readyState === WebSocket.OPEN) {
         try {
@@ -129,7 +342,21 @@ export function useSpeakingRealtime(
   );
 
   useEffect(() => {
+    const onReleaseMic = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ source?: string }>).detail;
+      if (detail?.source === "speaking") return;
+      const r = resourcesRef.current;
+      if (!r.stopped && !r.muted) {
+        r.muted = true;
+        setMuted(true);
+        r.stream?.getAudioTracks().forEach((t) => {
+          t.enabled = false;
+        });
+      }
+    };
+    window.addEventListener("maymay:release-mic", onReleaseMic);
     return () => {
+      window.removeEventListener("maymay:release-mic", onReleaseMic);
       cleanup(resourcesRef.current, false);
     };
   }, [lessonId, cleanup]);
@@ -151,6 +378,7 @@ export function useSpeakingRealtime(
       if (!ctx || ctx.state === "closed") {
         ctx = new AudioContext();
         resourcesRef.current.context = ctx;
+        resourcesRef.current.workletLoaded = false;
       }
       if (ctx.state === "suspended") {
         await ctx.resume();
@@ -185,7 +413,11 @@ export function useSpeakingRealtime(
         resourcesRef.current.playback.delete(node);
         if (resourcesRef.current.playback.size === 0) {
           updateCallState(
-            resourcesRef.current.stopped ? "ended" : prevState === "speaking" ? "listening" : prevState
+            resourcesRef.current.stopped
+              ? "ended"
+              : prevState === "speaking"
+                ? "listening"
+                : prevState
           );
         }
       };
@@ -196,6 +428,9 @@ export function useSpeakingRealtime(
 
   const startCall = useCallback(async () => {
     if (!lessonId || !speaking) return;
+    window.dispatchEvent(
+      new CustomEvent("maymay:release-mic", { detail: { source: "speaking" } })
+    );
     cleanup(resourcesRef.current, false);
     audioCacheRef.current.clear();
 
@@ -236,51 +471,12 @@ export function useSpeakingRealtime(
       analyser.fftSize = 256;
       r.analyser = analyser;
 
-      // Acquire microphone if available; gracefully fall back to listen + text input if blocked/missing
-      if (navigator.mediaDevices?.getUserMedia) {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-              channelCount: 1,
-            },
-          });
-          if (r.stopped) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          r.stream = stream;
-          r.micAvailable = true;
-          const micSource = context.createMediaStreamSource(stream);
-          micSource.connect(analyser);
-
-          await context.audioWorklet.addModule("/audio/tutor-recorder.js?v=4");
-          if (r.stopped) return;
-          // threshold: 0 preserves 100% of spoken syllables for Qwen server_vad
-          const recorder = new AudioWorkletNode(context, "tutor-recorder", {
-            processorOptions: { threshold: 0 },
-          });
-          r.recorder = recorder;
-          micSource.connect(recorder);
-          const silence = context.createGain();
-          silence.gain.value = 0;
-          recorder.connect(silence).connect(context.destination);
-        } catch {
-          r.micAvailable = false;
-          r.muted = true;
-          setMicAvailable(false);
-          setMuted(true);
-          setError(
-            "Không mở được Micro trên thiết bị. Bạn vẫn nghe được giọng thật của Qwen 3.8 Omni và có thể dùng ô Nhập lời nói bên dưới!"
-          );
-        }
-      } else {
-        r.micAvailable = false;
-        r.muted = true;
-        setMicAvailable(false);
-        setMuted(true);
+      const micOk = await attachMicStream(r);
+      if (r.stopped) return;
+      if (!micOk) {
+        setError(
+          "Không mở được Micro trên thiết bị. Bạn vẫn nghe được giọng thật của AI, có thể bấm Bật Micro để thử lại hoặc dùng ô Nhập lời nói!"
+        );
       }
 
       const base = isDpopMode
@@ -305,7 +501,7 @@ export function useSpeakingRealtime(
       if (r.stopped) return;
 
       r.setupTimer = setTimeout(
-        () => fail("Kết nối giọng nói Qwen Realtime quá lâu. Vui lòng thử gọi lại."),
+        () => fail("Kết nối giọng nói AI quá lâu. Vui lòng thử gọi lại."),
         20_000
       );
       const ws = await openAuthedWebSocket(url.href, { protocols });
@@ -314,41 +510,6 @@ export function useSpeakingRealtime(
         return;
       }
       r.ws = ws;
-
-      if (r.recorder) {
-        r.recorder.port.onmessage = (ev: MessageEvent<ArrayBuffer>) => {
-          if (
-            !r.stopped &&
-            r.ready &&
-            !r.muted &&
-            ev.data instanceof ArrayBuffer &&
-            ws.readyState === WebSocket.OPEN
-          ) {
-            if (ws.bufferedAmount > 64000) return;
-            // Prevent laptop speaker echo from triggering false "yeah" utterances while AI is speaking,
-            // while still allowing intentional loud barge-in speech from the student.
-            if (stateRef.current === "speaking") {
-              const pcm = new Int16Array(ev.data);
-              let sumSq = 0;
-              for (let i = 0; i < pcm.length; i++) {
-                const norm = pcm[i] / 32768;
-                sumSq += norm * norm;
-              }
-              const rms = Math.sqrt(sumSq / Math.max(1, pcm.length));
-              if (rms >= 0.045) {
-                bargeInHoldRef.current = 8;
-              }
-              if (bargeInHoldRef.current > 0) {
-                bargeInHoldRef.current -= 1;
-                ws.send(ev.data);
-              }
-              return;
-            }
-            bargeInHoldRef.current = 0;
-            ws.send(ev.data);
-          }
-        };
-      }
 
       r.pingTimer = setInterval(() => {
         if (!r.stopped && ws.readyState === WebSocket.OPEN) {
@@ -366,7 +527,9 @@ export function useSpeakingRealtime(
           const msg = JSON.parse(event.data);
           const type = msg.type as string;
 
-          if (type === "ready") {
+          if (type === "pong") {
+            return;
+          } else if (type === "ready") {
             if (r.setupTimer) {
               clearTimeout(r.setupTimer);
               r.setupTimer = undefined;
@@ -374,6 +537,11 @@ export function useSpeakingRealtime(
             r.ready = true;
             updateCallState("listening");
           } else if (type === "audio") {
+            const activeCtx = r.context;
+            if (!activeCtx || activeCtx.state === "closed") return;
+            if (activeCtx.state === "suspended") {
+              void activeCtx.resume().catch(() => undefined);
+            }
             const turnId = String(msg.turn_id || "opening");
             const rawBytes = Uint8Array.from(atob(msg.data), (c) =>
               c.charCodeAt(0)
@@ -389,32 +557,43 @@ export function useSpeakingRealtime(
             existingChunks.push(floatChunk);
             audioCacheRef.current.set(turnId, existingChunks);
 
-            const buffer = context.createBuffer(
+            const buffer = activeCtx.createBuffer(
               1,
               sampleCount,
               msg.sample_rate || 24000
             );
             buffer.getChannelData(0).set(floatChunk);
 
-            const node = context.createBufferSource();
+            const node = activeCtx.createBufferSource();
             node.buffer = buffer;
-            node.connect(context.destination);
-            node.connect(analyser);
+            node.connect(activeCtx.destination);
+            if (r.analyser) {
+              try {
+                node.connect(r.analyser);
+              } catch {
+                // ignore
+              }
+            }
             r.playback.add(node);
 
             const startAt =
-              r.nextPlay > context.currentTime
+              r.nextPlay > activeCtx.currentTime
                 ? r.nextPlay
-                : context.currentTime + 0.06;
+                : activeCtx.currentTime + 0.06;
             node.start(startAt);
             r.nextPlay = startAt + buffer.duration;
             node.onended = () => {
               r.playback.delete(node);
-              if (!r.stopped && r.playback.size === 0 && stateRef.current === "speaking") {
+              if (
+                !r.stopped &&
+                r.playback.size === 0 &&
+                stateRef.current === "speaking"
+              ) {
                 updateCallState("listening");
               }
             };
             updateCallState("speaking");
+            scheduleListeningFallback(r);
           } else if (type === "interrupted") {
             clearPlayback(r);
             setLiveAiSubtitle("");
@@ -508,6 +687,8 @@ export function useSpeakingRealtime(
           } else if (type === "listening") {
             if (r.playback.size === 0) {
               updateCallState("listening");
+            } else {
+              scheduleListeningFallback(r);
             }
           } else if (type === "notice") {
             if (msg.message) showToast.info(String(msg.message));
@@ -519,7 +700,7 @@ export function useSpeakingRealtime(
             fail(
               String(
                 msg.message ||
-                  "Không thể duy trì kết nối giọng nói Qwen Realtime."
+                  "Không thể duy trì kết nối giọng nói AI. Vui lòng thử gọi lại."
               )
             );
           }
@@ -544,9 +725,9 @@ export function useSpeakingRealtime(
       let lastPaint = 0;
       const paintLoop = (ts = 0) => {
         if (r.stopped) return;
-        if (ts - lastPaint >= 45) {
+        if (ts - lastPaint >= 45 && r.analyser) {
           lastPaint = ts;
-          analyser.getFloatTimeDomainData(samples);
+          r.analyser.getFloatTimeDomainData(samples);
           const rms = Math.sqrt(
             samples.reduce((acc, v) => acc + v * v, 0) / samples.length
           );
@@ -564,31 +745,77 @@ export function useSpeakingRealtime(
         err instanceof Error ? err.message : "Không thể bắt đầu cuộc gọi AI.";
       fail(message);
     }
-  }, [lessonId, speaking, cleanup, clearPlayback, updateCallState]);
+  }, [
+    lessonId,
+    speaking,
+    attachMicStream,
+    cleanup,
+    clearPlayback,
+    scheduleListeningFallback,
+    updateCallState,
+  ]);
 
-  const toggleMute = useCallback(() => {
+  const toggleMute = useCallback(async () => {
     const r = resourcesRef.current;
-    if (!r.micAvailable) {
-      showToast.error(
-        "Thiết bị chưa cấp quyền Micro. Hãy dùng ô Nhập lời nói bên dưới nhé!"
+    if (r.stopped) return;
+
+    const wantsToUnmute = r.muted || !r.micAvailable;
+    if (wantsToUnmute) {
+      window.dispatchEvent(
+        new CustomEvent("maymay:release-mic", { detail: { source: "speaking" } })
       );
+      if (r.context && r.context.state === "suspended") {
+        await r.context.resume().catch(() => undefined);
+      }
+      if (r.micAvailable && r.recorder && hasLiveAudioTrack(r.stream)) {
+        r.muted = false;
+        setMuted(false);
+        setError(null);
+        r.stream?.getAudioTracks().forEach((t) => {
+          t.enabled = true;
+        });
+        return;
+      }
+      const restored = await attachMicStream(r);
+      if (!restored) {
+        showToast.error(
+          "Không mở được Micro. Hãy kiểm tra quyền Micro trên trình duyệt hoặc dùng ô Nhập lời nói nhé!"
+        );
+      }
       return;
     }
-    r.muted = !r.muted;
-    setMuted(r.muted);
+
+    r.muted = true;
+    setMuted(true);
     r.stream?.getAudioTracks().forEach((t) => {
-      t.enabled = !r.muted;
+      t.enabled = false;
     });
-    if (r.muted && r.ready && r.ws?.readyState === WebSocket.OPEN) {
-      r.ws.send(JSON.stringify({ type: "audio_end" }));
+    if (r.ready && r.ws?.readyState === WebSocket.OPEN) {
+      try {
+        r.ws.send(JSON.stringify({ type: "audio_end" }));
+      } catch {
+        // ignore
+      }
     }
-  }, []);
+  }, [attachMicStream]);
+
+  const interruptAi = useCallback(async () => {
+    const r = resourcesRef.current;
+    if (r.stopped) return;
+    clearPlayback(r);
+    setLiveAiSubtitle("");
+    updateCallState("listening");
+    if (r.muted || !r.micAvailable || !hasLiveAudioTrack(r.stream)) {
+      await toggleMute();
+    }
+  }, [clearPlayback, toggleMute, updateCallState]);
 
   const sendTextTurn = useCallback(
     (rawText: string) => {
       const text = rawText.trim();
       const r = resourcesRef.current;
-      if (!text || r.stopped || r.ws?.readyState !== WebSocket.OPEN) return false;
+      if (!text || r.stopped || r.ws?.readyState !== WebSocket.OPEN)
+        return false;
       clearPlayback(r);
       r.ws.send(JSON.stringify({ type: "text_turn", text }));
       return true;
@@ -612,6 +839,7 @@ export function useSpeakingRealtime(
     startCall,
     stopCall,
     toggleMute,
+    interruptAi,
     sendTextTurn,
     replayTurnAudio,
   };

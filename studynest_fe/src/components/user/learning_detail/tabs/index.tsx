@@ -70,8 +70,10 @@ export default function LearningTabs(props: LearningTabsProps) {
         {isQAModalOpen && lessonOverview?.id && (
           <QASection
             lessonId={lessonOverview.id}
+            lessonTitle={lessonOverview.title}
             lessonAuthorId={instructor?.id ?? null}
-            isModal={true}
+            isModal
+            fullScreen
             onClose={() => setIsQAModalOpen(false)}
           />
         )}

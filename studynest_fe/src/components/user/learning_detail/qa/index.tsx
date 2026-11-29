@@ -518,9 +518,15 @@ export default function QASection({
   const someoneTyping = Object.keys(typingUsers).length > 0;
 
   useEffect(() => {
-    if (!isFullView) return;
+    if (!isFullView && !isModal) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const handleEsc = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (lightboxImage) {
+        setLightboxImage(null);
+        return;
+      }
       if (expandedFullscreen) {
         setExpandedFullscreen(false);
       } else if (onClose) {
@@ -528,8 +534,11 @@ export default function QASection({
       }
     };
     window.addEventListener("keydown", handleEsc);
-    return () => window.removeEventListener("keydown", handleEsc);
-  }, [isFullView, expandedFullscreen, onClose]);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [isFullView, isModal, lightboxImage, expandedFullscreen, onClose]);
 
   const instructorCount = useMemo(
     () =>
@@ -1023,7 +1032,7 @@ export default function QASection({
     </div>
   );
 
-  // ── CHẾ ĐỘ TOÀN MÀN HÌNH 100vw × 100dvh (2 CỘT SPLIT-WORKSPACE) ──
+  // ── CHẾ ĐỘ TOÀN MÀN HÌNH 100vw × 100dvh (2 CỘT SPLIT-WORKSPACE CHUẨN MÂY MÂY) ──
   if (isFullView && typeof document !== "undefined") {
     return (
       <>
@@ -1032,15 +1041,30 @@ export default function QASection({
             role="dialog"
             aria-modal="true"
             aria-label={lessonTitle ? `Hỏi đáp bài học ${lessonTitle}` : "Phòng hỏi đáp toàn màn hình"}
-            className="fixed inset-0 z-[75] flex h-dvh w-screen flex-col overflow-hidden bg-background"
+            className="fixed inset-0 z-[80] flex h-dvh w-screen flex-col overflow-hidden bg-gradient-to-br from-background via-surface to-primary-light/30"
           >
             {headerBar}
 
             <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-12">
               {/* CỘT TRÁI (8/12): Feed Thảo luận rộng thoáng */}
-              <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 lg:col-span-8">
-                <div className="mx-auto max-w-4xl space-y-4">
-                  {/* Trên mobile vẫn có Quick Ask Bar gọn gàng */}
+              <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-8 lg:col-span-8">
+                <div className="mx-auto max-w-4xl space-y-4 pb-10">
+                  {/* Thống kê gọn trên mobile */}
+                  <div className="grid grid-cols-3 gap-2 lg:hidden">
+                    <div className="rounded-2xl border border-primary-pastel/75 bg-primary-light/50 p-2.5 text-center">
+                      <p className="font-display text-lg font-bold text-primary tabular-nums">{comments.length}</p>
+                      <p className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">Câu hỏi</p>
+                    </div>
+                    <div className="rounded-2xl border border-accent-vanilla-border/80 bg-accent-vanilla/50 p-2.5 text-center">
+                      <p className="font-display text-lg font-bold text-accent-vanilla-foreground tabular-nums">{instructorCount}</p>
+                      <p className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">Giảng viên</p>
+                    </div>
+                    <div className="rounded-2xl border border-success-border/80 bg-success-bg/55 p-2.5 text-center">
+                      <p className="font-display text-lg font-bold text-success-foreground tabular-nums">{totalReplies}</p>
+                      <p className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">Phản hồi</p>
+                    </div>
+                  </div>
+                  {/* Trên mobile có Quick Ask Bar gọn gàng */}
                   <div className="lg:hidden">
                     {composerOpen ? expandedComposerCard : quickAskBar}
                   </div>
@@ -1048,10 +1072,10 @@ export default function QASection({
                 </div>
               </div>
 
-              {/* CỘT PHẢI (4/12): Studio Soạn Câu Hỏi & Thống Kê (không chiếm diện tích Feed) */}
-              <aside className="hidden min-h-0 flex-col gap-4 overflow-y-auto border-l border-border bg-surface/85 p-5 lg:col-span-4 lg:flex">
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-2xl border border-primary-pastel/75 bg-primary-light/50 p-3 text-center">
+              {/* CỘT PHẢI (4/12): Studio Soạn Câu Hỏi & Thống Kê */}
+              <aside className="hidden min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain border-l border-primary-pastel/60 bg-surface/95 p-5 shadow-[-8px_0_24px_-12px_rgba(53,111,167,0.08)] lg:col-span-4 lg:flex">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-2xl border border-primary-pastel/75 bg-primary-light/55 p-3 text-center">
                     <p className="font-display text-xl font-bold text-primary tabular-nums">
                       {comments.length}
                     </p>
@@ -1059,7 +1083,7 @@ export default function QASection({
                       Câu hỏi
                     </p>
                   </div>
-                  <div className="rounded-2xl border border-accent-vanilla-border/80 bg-accent-vanilla/50 p-3 text-center">
+                  <div className="rounded-2xl border border-accent-vanilla-border/80 bg-accent-vanilla/55 p-3 text-center">
                     <p className="font-display text-xl font-bold text-accent-vanilla-foreground tabular-nums">
                       {instructorCount}
                     </p>
@@ -1099,23 +1123,26 @@ export default function QASection({
     </div>
   );
 
-  if (isModal) {
+  if (isModal && typeof document !== "undefined") {
     return (
       <>
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Hỏi đáp bài học trực tuyến"
-          className="fixed inset-0 z-50 flex items-center justify-end bg-foreground/30 backdrop-blur-xs"
-          onClick={onClose}
-        >
+        {createPortal(
           <div
-            className="h-dvh w-full max-w-4xl overflow-hidden border-l border-primary-pastel bg-background shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Hỏi đáp bài học trực tuyến"
+            className="fixed inset-0 z-[80] flex items-center justify-end bg-foreground/30 backdrop-blur-xs"
+            onClick={onClose}
           >
-            {embeddedBody}
-          </div>
-        </div>
+            <div
+              className="h-dvh w-full max-w-5xl overflow-hidden border-l border-primary-pastel bg-background shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {embeddedBody}
+            </div>
+          </div>,
+          document.body,
+        )}
         <QAImageLightbox image={lightboxImage} onClose={() => setLightboxImage(null)} />
       </>
     );

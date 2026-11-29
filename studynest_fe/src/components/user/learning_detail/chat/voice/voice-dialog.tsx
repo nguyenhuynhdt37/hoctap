@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Mic, PhoneMissed, VolumeX, Minus, Maximize } from "pulsoicon-react";
+import { Mic, MicOff, PhoneMissed, Minus, Maximize } from "pulsoicon-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/states";
@@ -54,7 +54,9 @@ export default function VoiceDialog({ lessonId, lessonTitle, onClose, onSourceCl
     <aside aria-label="Cuộc gọi Mây Mây đang chạy" className="fixed bottom-4 left-4 right-4 z-[100] flex items-center gap-3 rounded-2xl border border-primary-pastel bg-surface p-3 shadow-lg sm:left-auto sm:w-auto sm:min-w-80">
       <span className={`h-2.5 w-2.5 rounded-full ${voice.muted ? "bg-muted-foreground" : "bg-primary animate-pulse"}`} />
       <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Mây Mây · {voice.muted ? "Mic tắt" : labels[voice.state]}</p><p className="max-w-72 truncate text-xs text-muted-foreground">{voice.draft.assistant || voice.draft.user || voice.turns.at(-1)?.content || lessonTitle}</p></div>
-      <Button size="icon" variant="ghost" onClick={voice.toggleMute} aria-label={voice.muted ? "Bật micro" : "Tắt micro"}><Mic size="1em" /></Button>
+      <Button size="icon" variant={voice.muted ? "pastel" : "ghost"} onClick={() => void voice.toggleMute()} aria-label={voice.muted ? "Bật micro" : "Tắt micro"}>
+        {voice.muted ? <MicOff size="1em" /> : <Mic size="1em" />}
+      </Button>
       <Button size="icon" variant="ghost" onClick={onExpand} aria-label="Mở lại cuộc gọi"><Maximize size="1em" /></Button>
       <Button size="icon" variant="destructive" onClick={close} aria-label="Kết thúc cuộc gọi"><PhoneMissed size="1em" /></Button>
     </aside>
@@ -75,9 +77,10 @@ export default function VoiceDialog({ lessonId, lessonTitle, onClose, onSourceCl
           {connected && <p className="mt-2 text-xs tabular-nums text-muted-foreground">{Math.floor(voice.elapsed / 60)}:{String(voice.elapsed % 60).padStart(2, "0")} · Tối đa 10 phút mỗi phiên</p>}
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             {connected ? <>
-              <Button variant={voice.muted ? "pastel" : "outline"} size="icon" onClick={voice.toggleMute}
-                aria-label={voice.muted ? "Bật micro" : "Tắt micro"} aria-pressed={voice.muted}>
-                {voice.muted ? <VolumeX className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+              <Button variant={voice.muted || !voice.micAvailable ? "primary" : "outline"} onClick={() => void voice.toggleMute()}
+                aria-label={voice.muted || !voice.micAvailable ? "Bật lại micro" : "Tắt micro"} aria-pressed={voice.muted}
+                leftIcon={voice.muted || !voice.micAvailable ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}>
+                {voice.muted || !voice.micAvailable ? "Bật lại micro" : "Tắt micro"}
               </Button>
               <Button variant="destructive" onClick={voice.stop} leftIcon={<PhoneMissed className="h-5 w-5" />}>Kết thúc</Button>
             </> : <Button onClick={() => void voice.start()} disabled={!voice.preferencesLoaded && !voice.preferencesError} isLoading={voice.state === "connecting"}

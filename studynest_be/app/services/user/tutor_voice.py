@@ -56,17 +56,59 @@ def voice_speed(value):
 
 
 class AudioBudget:
-    """PCM16 mono 16kHz: 32KB/s, allowing two seconds of jitter."""
-    def __init__(self):
-        self.tokens, self.updated = 64000.0, time.monotonic()
+    """PCM16 mono 16kHz (~32KB/s), có dung sai jitter/clock drift để không làm rớt phiên voice."""
+    def __init__(self, *, capacity: float = 64000.0, rate: float = 36000.0):
+        self.capacity = capacity
+        self.rate = rate
+        self.tokens, self.updated = capacity, time.monotonic()
 
-    def consume(self, size):
+    def _refill_and_validate(self, size: int) -> None:
         now = time.monotonic()
-        self.tokens = min(64000, self.tokens + (now - self.updated) * 32000)
+        self.tokens = min(self.capacity, self.tokens + (now - self.updated) * self.rate)
         self.updated = now
-        if size == 0 or size > 16384 or size % 2 or size > self.tokens:
+        if size <= 0 or size > 16384 or size % 2:
+            raise ValueError('Invalid audio rate or frame')
+
+    def consume(self, size: int) -> None:
+        self._refill_and_validate(size)
+        if size > self.tokens:
             raise ValueError('Invalid audio rate or frame')
         self.tokens -= size
+
+    def consume_or_drop(self, size: int) -> bool:
+        """Dùng cho luồng live relay: chặn frame sai định dạng, nhưng drop êm khi có burst nhẹ thay vì ngắt socket."""
+        self._refill_and_validate(size)
+        if size > self.tokens:
+            return False
+        self.tokens -= size
+        return True
+
+
+NON_FATAL_QWEN_ERROR_CODES = {
+    'input_audio_buffer_commit_empty',
+    'conversation_already_has_active_response',
+    'response_cancel_not_active',
+    'item_truncate_invalid_item_id',
+    'invalid_audio_buffer',
+}
+
+
+def is_non_fatal_qwen_error(event: dict) -> bool:
+    err = event.get('error') if isinstance(event.get('error'), dict) else {}
+    code = str(err.get('code') or event.get('code') or '').strip().lower()
+    message = str(err.get('message') or event.get('message') or '').strip().lower()
+    if code in NON_FATAL_QWEN_ERROR_CODES:
+        return True
+    return any(
+        token in message
+        for token in (
+            'buffer is empty',
+            'buffer too small',
+            'already has an active response',
+            'no active response',
+            'cancellation failed',
+        )
+    )
 
 
 class TutorVoiceSession:
@@ -224,11 +266,11 @@ Quy tắc BẮT BUỘC để tiết kiệm tài nguyên và đảm bảo chính 
 
     async def relay(self, live):
         async def input_audio():
-            budget = AudioBudget()
+            budget = AudioBudget(capacity=96000.0, rate=36000.0)
             checked = time.monotonic()
             has_audio = False
             while True:
-                event = await asyncio.wait_for(self.ws.receive(), timeout=90)
+                event = await asyncio.wait_for(self.ws.receive(), timeout=150)
                 if event['type'] == 'websocket.disconnect':
                     return
                 if time.monotonic() - checked > 30:
@@ -241,7 +283,8 @@ Quy tắc BẮT BUỘC để tiết kiệm tài nguyên và đảm bảo chính 
                     checked = time.monotonic()
                 if event.get('bytes') is not None:
                     audio = event['bytes']
-                    budget.consume(len(audio))
+                    if not budget.consume_or_drop(len(audio)):
+                        continue
                     await send_event(live, 'input_audio_buffer.append', audio=base64.b64encode(audio).decode())
                     has_audio = True
                 elif event.get('text'):
@@ -250,6 +293,9 @@ Quy tắc BẮT BUỘC để tiết kiệm tài nguyên và đảm bảo chính 
                     command = json.loads(event['text']).get('type')
                     if command == 'stop':
                         return
+                    if command == 'ping':
+                        await self.emit('pong')
+                        continue
                     if command == 'audio_end' and has_audio:
                         # Let server VAD close the utterance when the mic is muted.
                         await send_event(live, 'input_audio_buffer.append', audio=base64.b64encode(bytes(25600)).decode())
@@ -325,6 +371,9 @@ Quy tắc BẮT BUỘC để tiết kiệm tài nguyên và đảm bảo chính 
 
                     kind = event['type']
                     if kind == 'error':
+                        if is_non_fatal_qwen_error(event):
+                            logger.debug('Ignoring non-fatal Qwen tutor voice error: {}', event.get('error'))
+                            continue
                         raise ConnectionError('Qwen Realtime rejected a realtime event')
                     if kind == 'input_audio_buffer.speech_started':
                         await self.emit('interrupted')
