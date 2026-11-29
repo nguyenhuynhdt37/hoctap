@@ -186,7 +186,7 @@ function UserHeader({ pathname }: { pathname: string }) {
             aria-modal="true"
             aria-label="Tiện ích"
             tabIndex={-1}
-            className="relative z-10 flex h-dvh w-full max-w-[21rem] flex-col overflow-hidden border-l border-primary-pastel/75 bg-gradient-to-b from-primary-light/80 via-surface/95 to-secondary-light/45 text-foreground shadow-2xl sm:w-[21.5rem] animate-in slide-in-from-right duration-200 motion-reduce:animate-none"
+            className="relative z-10 ml-auto flex h-dvh w-full max-w-sm flex-col overflow-hidden border-l border-primary-pastel/75 bg-surface bg-gradient-to-b from-primary-light/70 via-surface to-secondary-light/35 text-foreground shadow-2xl"
           >
             <div
               aria-hidden="true"
