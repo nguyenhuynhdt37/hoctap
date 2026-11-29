@@ -12,12 +12,13 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { BookOpen } from "pulsoicon-react";
+import { BookOpen, MessageCircle } from "pulsoicon-react";
 import useSWR from "swr";
 import FooterControls from "./FooterControls";
 import LearningHeader from "./header";
 import LessonRenderer from "./LessonRenderer";
 import ProgressModal from "./ProgressModal";
+import QASection from "./qa";
 import Sidebar from "./Sidebar";
 import LearningTabs from "./tabs";
 import { LearningAgentProvider, useLearningAgent, useAgentAction, useAgentSnapshot } from "./agent/agent-context";
@@ -99,6 +100,7 @@ function LearningDetail(props: LearningDetailProps) {
   const [notes, setNotes] = useState("");
   const [activeTab, setActiveTab] = useState("lesson");
   const [openProgress, setOpenProgress] = useState(false);
+  const [videoQaOpen, setVideoQaOpen] = useState(false);
   const [lessonLinkFailed, setLessonLinkFailed] = useState(false);
   const attemptedLessonLink = useRef(false);
 
@@ -541,135 +543,149 @@ function LearningDetail(props: LearningDetailProps) {
 
       {/* Main Layout */}
       <div className="flex min-h-0 min-w-0 w-full flex-1">
-        {/* Main Content Area — Video Full-Width + Cloudy Studio Content */}
-        <div
-          data-learning-lesson
-          className={`min-w-0 flex-1 overflow-x-hidden ${
-            initialActiveLesson?.lesson_type === "code" ||
-            initialActiveLesson?.lesson_type === "quiz"
-              ? "overflow-y-auto lg:flex lg:flex-col lg:overflow-hidden"
-              : "overflow-y-auto"
-          }`}
-        >
-          {lessonLinkFailed && (
-            <div className="shrink-0 px-4 pt-3 sm:px-6">
-              <Alert variant="warning">
-                Chưa mở được bài học từ liên kết. Bạn có thể chọn bài trong danh sách của khóa học.
-              </Alert>
-            </div>
-          )}
+        {/* Main Content Area — Video Full-Width + Cloudy Studio Full-Viewport */}
+        {(() => {
+          const lt = initialActiveLesson?.lesson_type || "";
+          const isFullWorkspace =
+            lt === "code" ||
+            lt === "quiz" ||
+            lt === "flashcard" ||
+            lt === "listening" ||
+            lt === "fill_blank" ||
+            lt === "speaking";
+          return (
+            <div
+              data-learning-lesson
+              className={`min-w-0 flex-1 overflow-x-hidden ${
+                isFullWorkspace
+                  ? "overflow-y-auto lg:flex lg:flex-col lg:overflow-hidden"
+                  : "overflow-y-auto pb-20"
+              }`}
+            >
+              {lessonLinkFailed && (
+                <div className="shrink-0 px-4 pt-3 sm:px-6">
+                  <Alert variant="warning">
+                    Chưa mở được bài học từ liên kết. Bạn có thể chọn bài trong danh sách của khóa học.
+                  </Alert>
+                </div>
+              )}
 
-          {/* Khung Video / Bài học trải full-width 100% */}
-          {(() => {
-            const lt = initialActiveLesson?.lesson_type || "";
-            const isCodeOrQuiz = lt === "code" || lt === "quiz";
-            const isStudioLesson =
-              lt === "flashcard" ||
-              lt === "listening" ||
-              lt === "fill_blank" ||
-              lt === "speaking";
-            return (
-              <>
-                <div
-                  className={
-                    isCodeOrQuiz
-                      ? "w-full bg-surface lg:min-h-0 lg:flex-1 lg:overflow-hidden"
-                      : isStudioLesson
-                        ? "mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8"
-                        : "w-full border-b border-primary-pastel/60 bg-surface"
+              <div
+                className={
+                  isFullWorkspace
+                    ? "w-full bg-background lg:min-h-0 lg:flex-1 lg:overflow-hidden"
+                    : "w-full border-b border-primary-pastel/60 bg-surface"
+                }
+              >
+                <LessonRenderer
+                  activeLessonData={initialActiveLesson}
+                  onMarkCompleted={markLessonCompleted}
+                  completedLessons={completedLessons}
+                  onNext={() =>
+                    setActiveLessonAndRefresh(navigationData?.next_lesson_id || "")
                   }
+                  onPrev={() =>
+                    setActiveLessonAndRefresh(navigationData?.prev_lesson_id || "")
+                  }
+                  hasNext={navigationData?.can_next ?? false}
+                  hasPrev={navigationData?.can_prev ?? false}
+                  onSeekToTime={seekCurrentVideo}
+                  lessonAuthorId={instructorData?.id ?? null}
+                />
+              </div>
+
+              {!isFullWorkspace && (
+                <div
+                  className={`mx-auto w-full space-y-5 px-3 py-4 sm:px-6 sm:py-5 ${
+                    focusMode ? "max-w-[1440px]" : "max-w-6xl"
+                  }`}
                 >
-                  <LessonRenderer
-                    activeLessonData={initialActiveLesson}
-                    onMarkCompleted={markLessonCompleted}
-                    completedLessons={completedLessons}
-                    onNext={() =>
-                      setActiveLessonAndRefresh(navigationData?.next_lesson_id || "")
+                  {/* Banner bài đang học gọn đẹp ngay dưới video + nút Hỏi đáp toàn màn hình */}
+                  {initialActiveLesson && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary-pastel/70 bg-surface/95 px-4 py-3 shadow-2xs backdrop-blur-sm">
+                      <div className="min-w-0 flex-1">
+                        {currentSectionTitle && (
+                          <p className="truncate text-[11px] font-bold tracking-wider text-primary uppercase">
+                            {currentSectionTitle}
+                          </p>
+                        )}
+                        <h2 className="truncate font-display text-base font-bold text-foreground sm:text-lg">
+                          {initialActiveLesson.title}
+                        </h2>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs font-bold">
+                        {initialActiveLesson.duration ? (
+                          <span className="rounded-full bg-primary-light px-2.5 py-1 text-primary">
+                            {formatDuration(initialActiveLesson.duration)}
+                          </span>
+                        ) : null}
+                        {completedLessons.has(initialActiveLesson.id) && (
+                          <span className="rounded-full border border-success-border bg-success-bg px-2.5 py-1 text-success-foreground">
+                            ✓ Đã hoàn thành
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setVideoQaOpen(true)}
+                          className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-primary-pastel bg-primary-light/85 px-3.5 py-1.5 text-xs font-bold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+                        >
+                          <MessageCircle className="size-3.5" animated={false} aria-hidden="true" />
+                          <span>Hỏi đáp</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Chỉ hiển thị LearningTabs cho bài Video / Article */}
+                  <LearningTabs
+                    activeTab={activeTab}
+                    setActiveTab={setActiveTab}
+                    title={curriculumData.title}
+                    notes={notes}
+                    setNotes={setNotes}
+                    course={courseData}
+                    instructor={instructorData}
+                    lessonOverview={
+                      initialActiveLesson
+                        ? {
+                            id: initialActiveLesson.id,
+                            section_id: initialActiveLesson.id,
+                            title: initialActiveLesson.title || "Bài học",
+                            description: initialActiveLesson.description || null,
+                            lesson_type: initialActiveLesson.lesson_type || "video",
+                            duration: initialActiveLesson.duration || 0,
+                            resources: initialActiveLesson.resources || [],
+                            quizzes_count: initialActiveLesson.quizzes?.length || 0,
+                            quizzes:
+                              initialActiveLesson.quizzes?.map((q) => ({
+                                id: q.id,
+                                question: q.question,
+                                options: q.options.map((opt) => opt.text),
+                                correct_answer: q.options.findIndex(
+                                  (opt) => opt.is_correct
+                                ),
+                              })) || [],
+                          }
+                        : undefined
                     }
-                    onPrev={() =>
-                      setActiveLessonAndRefresh(navigationData?.prev_lesson_id || "")
-                    }
-                    hasNext={navigationData?.can_next ?? false}
-                    hasPrev={navigationData?.can_prev ?? false}
                     onSeekToTime={seekCurrentVideo}
-                    lessonAuthorId={instructorData?.id ?? null}
                   />
                 </div>
+              )}
 
-                {!isCodeOrQuiz && !isStudioLesson && (
-                  <div
-                    className={`mx-auto w-full space-y-5 px-3 py-4 sm:px-6 sm:py-5 ${
-                      focusMode ? "max-w-[1440px]" : "max-w-6xl"
-                    }`}
-                  >
-                    {/* Banner bài đang học gọn đẹp ngay dưới video */}
-                    {initialActiveLesson && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-primary-pastel/70 bg-surface/90 px-4 py-3 shadow-2xs backdrop-blur-sm">
-                        <div className="min-w-0 flex-1">
-                          {currentSectionTitle && (
-                            <p className="truncate text-[11px] font-bold tracking-wider text-primary uppercase">
-                              {currentSectionTitle}
-                            </p>
-                          )}
-                          <h2 className="truncate font-display text-base font-bold text-foreground sm:text-lg">
-                            {initialActiveLesson.title}
-                          </h2>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2 text-xs font-bold">
-                          {initialActiveLesson.duration ? (
-                            <span className="rounded-full bg-primary-light px-2.5 py-1 text-primary">
-                              {formatDuration(initialActiveLesson.duration)}
-                            </span>
-                          ) : null}
-                          {completedLessons.has(initialActiveLesson.id) && (
-                            <span className="rounded-full border border-success-border bg-success-bg px-2.5 py-1 text-success-foreground">
-                              ✓ Đã hoàn thành
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Chỉ hiển thị LearningTabs cho bài Video / Article */}
-                    <LearningTabs
-                      activeTab={activeTab}
-                      setActiveTab={setActiveTab}
-                      title={curriculumData.title}
-                      notes={notes}
-                      setNotes={setNotes}
-                      course={courseData}
-                      instructor={instructorData}
-                      lessonOverview={
-                        initialActiveLesson
-                          ? {
-                              id: initialActiveLesson.id,
-                              section_id: initialActiveLesson.id,
-                              title: initialActiveLesson.title || "Bài học",
-                              description: initialActiveLesson.description || null,
-                              lesson_type: initialActiveLesson.lesson_type || "video",
-                              duration: initialActiveLesson.duration || 0,
-                              resources: initialActiveLesson.resources || [],
-                              quizzes_count: initialActiveLesson.quizzes?.length || 0,
-                              quizzes:
-                                initialActiveLesson.quizzes?.map((q) => ({
-                                  id: q.id,
-                                  question: q.question,
-                                  options: q.options.map((opt) => opt.text),
-                                  correct_answer: q.options.findIndex(
-                                    (opt) => opt.is_correct
-                                  ),
-                                })) || [],
-                            }
-                          : undefined
-                      }
-                      onSeekToTime={seekCurrentVideo}
-                    />
-                  </div>
-                )}
-              </>
-            );
-          })()}
-        </div>
+              {videoQaOpen && initialActiveLesson?.id && (
+                <QASection
+                  lessonId={initialActiveLesson.id}
+                  lessonTitle={initialActiveLesson.title}
+                  lessonAuthorId={instructorData?.id ?? null}
+                  isModal
+                  fullScreen
+                  onClose={() => setVideoQaOpen(false)}
+                />
+              )}
+            </div>
+          );
+        })()}
 
         {/* Sidebar - nằm bên phải cùng */}
         <Sidebar

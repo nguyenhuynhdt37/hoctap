@@ -28,6 +28,7 @@ from app.db.sesson import AsyncSessionLocal
 from app.services.user.tutor_voice import (
     AudioBudget,
     _redeem_voice_ticket_async,
+    is_non_fatal_qwen_error,
     origin_allowed,
 )
 
@@ -310,7 +311,7 @@ Quy tắc chấm nhiệm vụ QUAN TRỌNG:
         opening_pending = True
 
         async def input_loop():
-            budget = AudioBudget()
+            budget = AudioBudget(capacity=96000.0, rate=36000.0)
             checked = time.monotonic()
             has_audio = False
             while True:
@@ -329,7 +330,8 @@ Quy tắc chấm nhiệm vụ QUAN TRỌNG:
                     if self.user_turn_count >= self.max_turns:
                         continue
                     audio = event["bytes"]
-                    budget.consume(len(audio))
+                    if not budget.consume_or_drop(len(audio)):
+                        continue
                     await send_event(
                         live,
                         "input_audio_buffer.append",
@@ -392,6 +394,9 @@ Quy tắc chấm nhiệm vụ QUAN TRỌNG:
                 kind = event.get("type") or ""
 
                 if kind == "error":
+                    if is_non_fatal_qwen_error(event):
+                        logger.debug("Ignoring non-fatal Qwen speaking error: {}", event.get("error"))
+                        continue
                     err_msg = (event.get("error") or {}).get("message") or ""
                     logger.warning("Qwen speaking realtime error: {}", err_msg[:180])
                     raise ConnectionError("Qwen speaking realtime error")

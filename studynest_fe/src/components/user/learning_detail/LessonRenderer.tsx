@@ -126,6 +126,7 @@ export default function LessonRenderer({
             flashcards={activeLessonData.flashcards || []}
             onMarkCompleted={onMarkCompleted}
             completedLessons={completedLessons}
+            lessonAuthorId={lessonAuthorId}
           />
         );
 
@@ -142,6 +143,7 @@ export default function LessonRenderer({
             onPrev={onPrev}
             hasNext={hasNext}
             hasPrev={hasPrev}
+            lessonAuthorId={lessonAuthorId}
           />
         );
 
@@ -157,6 +159,7 @@ export default function LessonRenderer({
             onPrev={onPrev}
             hasNext={hasNext}
             hasPrev={hasPrev}
+            lessonAuthorId={lessonAuthorId}
           />
         );
 
@@ -172,6 +175,7 @@ export default function LessonRenderer({
             onPrev={onPrev}
             hasNext={hasNext}
             hasPrev={hasPrev}
+            lessonAuthorId={lessonAuthorId}
           />
         );
 
