@@ -13,13 +13,14 @@ services:
         required: false
     environment:
       APP_ENV: development
-      STORAGE_PROVIDER: local
+      STORAGE_PROVIDER: r2
+      MAYMAY_DB_URL: ${MAYMAY_DB_URL:-}
       POSTGRES_USER: maymay_dev
       POSTGRES_PASSWORD: dev_only_password
       POSTGRES_DB: studynest_dev
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      DATABASE_ASYNC_URL: postgresql+asyncpg://maymay_dev:dev_only_password@postgres:5432/studynest_dev
+      DATABASE_ASYNC_URL: ${MAYMAY_DB_URL:-postgresql+asyncpg://maymay_dev:dev_only_password@postgres:5432/studynest_dev}
       REDIS_URL: redis://redis:6379/0
       PISTON_URL: http://piston:2000
       MAIL_SERVER: mailpit
@@ -37,9 +38,11 @@ services:
     command:
       - |
         alembic upgrade head
-        python scripts/seed_catalog_v2.py
-        if [ -f scripts/migrate_digital_contracts.py ]; then
-          python scripts/migrate_digital_contracts.py || true
+        if [ -z "$$MAYMAY_DB_URL" ]; then
+          python scripts/seed_catalog_v2.py
+          if [ -f scripts/migrate_digital_contracts.py ]; then
+            python scripts/migrate_digital_contracts.py || true
+          fi
         fi
         exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/app
     ports:
@@ -51,10 +54,37 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      router:
+        condition: service_healthy
     volumes:
       - ./studynest_be:/app
       - backend_venv_shadow:/app/.venv
       - backend_r2_cache:/app/.cache/r2
+    networks: [maymay_dev_net]
+
+  dbtunnel:
+    image: cloudflare/cloudflared@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    container_name: maymay-dev-dbtunnel
+    restart: unless-stopped
+    command: ["access", "tcp", "--hostname", "db.may-may.tech", "--url", "0.0.0.0:5432"]
+    networks: [maymay_dev_net]
+
+  router:
+    build: ./deploy/9router
+    container_name: maymay-dev-router
+    restart: unless-stopped
+    environment:
+      INITIAL_PASSWORD: "123456"
+    ports:
+      - "127.0.0.1:20130:20128"
+    volumes:
+      - ./deploy/9router/data:/home/node/.9router
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:20128/v1/models').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 12
     networks: [maymay_dev_net]
 
   frontend:

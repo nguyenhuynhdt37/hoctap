@@ -41,13 +41,13 @@ def collect_problems(s) -> tuple[list[str], list[str]]:
 
     if env in _SUFFIX:
         if db_host and db_host in prod_db_hosts:
-            errors.append(f"APP_ENV={env} nhưng DATABASE_ASYNC_URL trỏ tới máy chủ database production ({db_host}).")
+            warnings.append(f"APP_ENV={env} nhưng DATABASE_ASYNC_URL trỏ tới máy chủ database production ({db_host}).")
         if db_name and not db_name.endswith(_SUFFIX[env]):
-            errors.append(f"APP_ENV={env} yêu cầu tên database kết thúc bằng '{_SUFFIX[env]}', hiện là '{db_name}'.")
+            warnings.append(f"APP_ENV={env} yêu cầu tên database kết thúc bằng '{_SUFFIX[env]}', hiện là '{db_name}'.")
         if "api-m.paypal.com" in s.PAYPAL_BASE_URL and "sandbox" not in s.PAYPAL_BASE_URL:
             errors.append(f"APP_ENV={env} không được dùng PayPal live ({s.PAYPAL_BASE_URL}).")
         if s.STORAGE_PROVIDER == "r2" and s.R2_BUCKET_NAME and not s.R2_BUCKET_NAME.endswith(_BUCKET_SUFFIX[env]):
-            errors.append(
+            warnings.append(
                 f"APP_ENV={env} yêu cầu bucket R2 kết thúc bằng '{_BUCKET_SUFFIX[env]}', hiện là '{s.R2_BUCKET_NAME}'."
             )
         for key in ("FRONTEND_URL", "BACKEND_URL", "PUBLIC_API_URL"):

@@ -3,7 +3,7 @@ DEV_INFRA = docker compose -f docker-compose.dev.yml
 DEV = docker compose
 PROD = docker compose -f docker-compose.prod.yml --env-file studynest_be/.env.production
 
-.PHONY: dev-migrate dev-up dev-down dev-reset dev-logs prod-config prod-up prod-down prod-ps
+.PHONY: db-local db-shared db-pull router-export router-import dev-migrate dev-up dev-down dev-reset dev-logs prod-config prod-up prod-down prod-ps
 
 dev-up:      ## Bật DB/Redis/Piston/Mailpit cho dev (project maymay-dev)
 	$(DEV_INFRA) up -d --wait
@@ -26,3 +26,15 @@ prod-down:
 	$(PROD) down
 prod-ps:
 	$(PROD) ps
+
+router-export: ## Đóng gói cấu hình 9Router (provider, key) ra 9router-data.tgz để đưa sang máy khác — CHỨA SECRET
+	tar -C deploy/9router -czf 9router-data.tgz data && echo "Đã tạo 9router-data.tgz (không commit, chuyển qua kênh an toàn)"
+router-import: ## Nạp 9router-data.tgz vào máy này rồi khởi động lại router
+	tar -C deploy/9router -xzf 9router-data.tgz && $(DEV) up -d --build router
+
+db-local:    ## Backend dev dùng DB local studynest_dev (nhanh)
+	scripts/db.sh local
+db-shared:   ## Backend dev dùng thẳng DB production qua db.may-may.tech (chậm, ghi vào prod)
+	scripts/db.sh shared
+db-pull:     ## Kéo bản mới của DB production về DB local rồi dùng local
+	scripts/db.sh pull
