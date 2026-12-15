@@ -14,7 +14,22 @@ import "./globals.css";
 
 const preHydrationCleanupScript = `
 (function () {
-  if (typeof window === "undefined" || typeof MutationObserver === "undefined") return;
+  if (typeof window === "undefined") return;
+  try {
+    var host = window.location && window.location.hostname;
+    if (host === "127.0.0.1" || host === "::1" || host === "[::1]") {
+      var target =
+        window.location.protocol +
+        "//localhost" +
+        (window.location.port ? ":" + window.location.port : "") +
+        window.location.pathname +
+        window.location.search +
+        window.location.hash;
+      window.location.replace(target);
+      return;
+    }
+  } catch (e) {}
+  if (typeof MutationObserver === "undefined") return;
   var ATTRS = ["bis_skin_checked", "bis_register"];
   function cleanNode(el) {
     if (!el || el.nodeType !== 1) return;

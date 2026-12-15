@@ -119,7 +119,15 @@ export function TrialDialog({ course, onClose }: { course: CatalogCourseCard; on
         <Skeleton role="status" aria-label="Đang tải bài học thử" className="aspect-video w-full motion-reduce:animate-none" />
       ) : active ? (
         <>
-          <iframe key={active.id} title={active.title} src={active.url} allowFullScreen className="aspect-video w-full rounded-xl bg-primary-light" />
+          <iframe
+            key={active.id}
+            title={active.title}
+            src={active.url}
+            referrerPolicy="strict-origin-when-cross-origin"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowFullScreen
+            className="aspect-video w-full rounded-xl bg-primary-light"
+          />
           {lessons.length > 1 && <ul aria-label="Bài học thử" className="mt-2 flex flex-wrap gap-2">
             {lessons.map(({ id, title }) => <li key={id}><Button variant={active.id === id ? "pastel" : "outline"} aria-pressed={active.id === id} onClick={() => setSelected(id)}>{title}</Button></li>)}
           </ul>}
