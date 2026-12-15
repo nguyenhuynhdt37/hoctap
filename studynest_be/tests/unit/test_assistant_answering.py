@@ -170,3 +170,150 @@ async def test_catalog_followup_actually_reads_catalog_before_answering(monkeypa
     service._emit_async=AsyncMock();service.finish_async=AsyncMock()
     await service.run_async(run.id)
     service.execute_tool_async.assert_awaited_once_with(run.id,'catalog.search_courses',{'query':'','subject':'toan','grade':12})
+
+
+def test_question_scope_recognizes_natural_lesson_and_struggle_queries():
+    from app.agent.answering import question_scope
+    assert question_scope('Chỗ này khó hiểu quá', has_lesson=True) == 'lesson'
+    assert question_scope('Thầy vừa nói gì ở giây này?', has_lesson=True) == 'lesson'
+    assert question_scope('Mình hay sai phần nào trong bài?', has_lesson=True) == 'lesson'
+    assert question_scope('Giảng lại bước này cho mình nhé', has_lesson=True) == 'lesson'
+    assert question_scope('Chỗ này khó hiểu quá', has_lesson=False) == 'general'
+
+
+def test_focused_context_preserves_live_screen_and_drops_navigation():
+    from app.agent.answering import focused_context
+    result = focused_context({
+        'live_screen': {'lesson_title': 'Hàm số', 'video': {'current_time': 75, 'time_label': '01:15'}},
+        'navigation': {'dropped': True},
+        'conversation': {'recent': []},
+    })
+    assert 'navigation' not in result
+    assert result['live_screen']['lesson_title'] == 'Hàm số'
+    assert result['live_screen']['video']['time_label'] == '01:15'
+
+
+@pytest.mark.asyncio
+async def test_lesson_video_run_reads_deep_context_and_attaches_video_card_and_actions(monkeypatch):
+    captured_prompts = []
+
+    class Provider:
+        provider, primary_model, last_model, last_usage = 'fixture', 'fixture', 'fixture', {}
+        def __init__(self, **kwargs): self.model_override = 'fixture'
+        async def stream_model(self, prompt, **kwargs):
+            captured_prompts.append(prompt)
+            yield 'Mình giải thích đoạn 01:35 cho bạn nhé.'
+
+    monkeypatch.setattr('app.core.llm.LLMService', Provider)
+    lesson_id = uuid4()
+    service = runtime.AgentService(SimpleNamespace(commit=AsyncMock()), SimpleNamespace(id=uuid4()), uuid4())
+    run = SimpleNamespace(id=uuid4(), message='Chỗ này khó hiểu quá', usage={}, state='created', input_message_id=None)
+    snapshot = {
+        'route': '/learning/toan-12',
+        'lesson_title': 'Đạo hàm cơ bản',
+        'lesson_type': 'video',
+        'video': {
+            'current_time': 95,
+            'duration': 600,
+            'is_playing': False,
+            'rewind_count': 3,
+            'replayed_seconds': [90],
+            'struggle_summary': 'Đã tua lại 3 lần quanh 01:30',
+        },
+    }
+    service.session = SimpleNamespace(lesson_id=lesson_id, capabilities=[], snapshot=snapshot)
+    service._assert_running_async = AsyncMock(return_value=run)
+    service._transition_async = AsyncMock()
+    service._context_async = AsyncMock(return_value={
+        'live_screen': {
+            'lesson_title': 'Đạo hàm cơ bản',
+            'video': {'current_time': 95, 'time_label': '01:35', 'struggle_summary': 'Đã tua lại 3 lần quanh 01:30'},
+        },
+        'conversation': {'recent': []},
+    })
+    tool_calls = []
+
+    async def fake_tool(rid, name, args):
+        tool_calls.append((name, args))
+        if name == 'learning.get_current_lesson':
+            return {
+                'lesson_id': str(lesson_id),
+                'title': 'Đạo hàm cơ bản',
+                'lesson_type': 'video',
+                'youtube_id': 'abc12345678',
+                'thumbnail_url': 'https://img.youtube.com/vi/abc12345678/hqdefault.jpg',
+                'duration_seconds': 600,
+            }
+        if name == 'learning.get_struggle_context':
+            return {'difficulty_indicators': ['Bạn vừa tua lại 3 lần quanh mốc 01:30']}
+        if name == 'knowledge.search_lesson':
+            return {'results': []}
+        if name == 'learning.get_lesson_content':
+            return {'content': ''}
+        if name == 'learning.fetch_video_transcript':
+            return {'content': '[01:30] Ta áp dụng quy tắc đạo hàm tổng', 'source': 'youtube'}
+        return {}
+
+    service.execute_tool_async = AsyncMock(side_effect=fake_tool)
+    service._emit_async = AsyncMock()
+    service.finish_async = AsyncMock()
+    await service.run_async(run.id)
+
+    called_names = [name for name, _ in tool_calls]
+    assert 'learning.get_current_lesson' in called_names
+    assert 'learning.get_struggle_context' in called_names
+    assert 'knowledge.search_lesson' in called_names
+    assert ('learning.get_lesson_content', {'section': 'transcript', 'at_seconds': 95}) in tool_calls
+    assert ('learning.fetch_video_transcript', {'section': 'transcript', 'at_seconds': 95}) in tool_calls
+    assert captured_prompts and '01:35' in captured_prompts[0] and 'quy tắc đạo hàm tổng' in captured_prompts[0]
+    video_cards = [s for s in service.sources if s.get('source_type') == 'video']
+    action_cards = [s for s in service.sources if s.get('source_type') == 'action']
+    assert len(video_cards) == 1
+    assert video_cards[0]['timestamp_seconds'] == 95
+    assert video_cards[0]['thumbnail_url'] == 'https://img.youtube.com/vi/abc12345678/hqdefault.jpg'
+    assert 'tua lại 3 lần' in (video_cards[0].get('difficulty_hint') or '')
+    assert any(a.get('action_kind') == 'seek' and a.get('timestamp_seconds') == 80 for a in action_cards)
+    assert any(a.get('action_kind') == 'prompt' for a in action_cards)
+
+
+@pytest.mark.asyncio
+async def test_catalog_run_broadens_when_empty_and_attaches_course_rich_cards(monkeypatch):
+    class Provider:
+        provider, primary_model, last_model, last_usage = 'fixture', 'fixture', 'fixture', {}
+        def __init__(self, **kwargs): self.model_override = 'fixture'
+        async def stream_model(self, prompt, **kwargs):
+            assert 'Toán THPT Chuyên đề' in prompt
+            yield 'Mình gợi ý khóa Toán THPT Chuyên đề.'
+
+    monkeypatch.setattr('app.core.llm.LLMService', Provider)
+    service = runtime.AgentService(SimpleNamespace(commit=AsyncMock()), SimpleNamespace(id=uuid4()), uuid4())
+    run = SimpleNamespace(id=uuid4(), message='Tìm khóa học Toán lớp 12', usage={}, state='created', input_message_id=None)
+    service.session = SimpleNamespace(lesson_id=None, capabilities=[], snapshot={})
+    service._assert_running_async = AsyncMock(return_value=run)
+    service._transition_async = AsyncMock()
+    service._context_async = AsyncMock(return_value={'conversation': {'recent': []}})
+    responses = [
+        {'items': []},
+        {'items': [{
+            'id': 'course-1',
+            'slug': 'toan-thpt',
+            'title': 'Toán THPT Chuyên đề',
+            'thumbnail_url': 'https://cdn.example.test/toan.jpg',
+            'base_price': 0,
+            'currency': 'VND',
+            'level': 'THPT',
+        }]},
+    ]
+    service.execute_tool_async = AsyncMock(side_effect=responses)
+    service._emit_async = AsyncMock()
+    service.finish_async = AsyncMock()
+    await service.run_async(run.id)
+
+    assert service.execute_tool_async.await_count == 2
+    course_cards = [s for s in service.sources if s.get('source_type') == 'course']
+    action_cards = [s for s in service.sources if s.get('source_type') == 'action']
+    assert len(course_cards) == 1
+    assert course_cards[0]['thumbnail_url'] == 'https://cdn.example.test/toan.jpg'
+    assert course_cards[0]['url_path'] == '/course/toan-thpt'
+    assert course_cards[0]['price'] == '0'
+    assert len(action_cards) >= 1

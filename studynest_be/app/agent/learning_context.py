@@ -100,6 +100,9 @@ async def content(ctx, args):
         total = len(full)
         page = full[args.offset : args.offset + 12000]
     elif section == "transcript":
+        import re
+        from app.agent.context_compaction import transcript_excerpt
+
         video = await ctx.db.get(LessonVideos, lesson.id)
         # Exclude caption chunks belonging to a replaced video, like RAG.
         from sqlalchemy import or_
@@ -117,20 +120,41 @@ async def content(ctx, args):
             .order_by(LessonChunks.chunk_index, LessonChunks.id)
             .subquery()
         )
-        full_text = select(
-            func.coalesce(
-                func.nullif(func.string_agg(ordered.c.body, "\n"), ""),
-                video.transcript or "" if video else "",
-            )
-        ).scalar_subquery()
-        page, total = (
-            await ctx.db.execute(
+        full_text = (
+            await ctx.db.scalar(
                 select(
-                    func.substr(full_text, args.offset + 1, 12000),
-                    func.length(full_text),
+                    func.coalesce(
+                        func.nullif(func.string_agg(ordered.c.body, "\n"), ""),
+                        video.transcript or "" if video else "",
+                    )
                 )
             )
-        ).one()
+            or ""
+        )
+        total = len(full_text)
+        seconds = getattr(args, "at_seconds", None)
+        if seconds is None:
+            seconds = ((getattr(ctx.session, "snapshot", None) or {}).get("video") or {}).get("current_time")
+        message = getattr(getattr(ctx, "run", None), "message", "")
+        overview = bool(re.search(r"toàn bộ|tóm tắt|tổng quan|cả (?:bài|video)", message, re.I))
+        if args.offset:
+            page = full_text[args.offset : args.offset + 12000]
+            actual_offset = args.offset
+            read_scope = "explicit_page"
+        else:
+            page, actual_offset, _, read_scope = transcript_excerpt(
+                full_text, seconds=seconds, overview=overview, limit=6500
+            )
+        extra["read_scope"] = read_scope
+        extra["actual_offset"] = actual_offset
+        if seconds is not None:
+            extra["at_seconds"] = int(seconds)
+        if video and re.fullmatch(r"[A-Za-z0-9_-]{11}", video.file_id or ""):
+            extra["thumbnail_url"] = f"https://i.ytimg.com/vi/{video.file_id}/hqdefault.jpg"
+        elif info["course"].thumbnail_url:
+            extra["thumbnail_url"] = info["course"].thumbnail_url
+        if video and video.duration:
+            extra["duration_seconds"] = int(video.duration)
         provenance = "mixed_indexed_sources_check_provenance"
     elif section == "resources":
         resources = (
@@ -253,14 +277,19 @@ async def content(ctx, args):
             (source for source in ctx.sources if source.get("chunk_id") == key), None
         )
         if source is None:
+            is_video_section = section == "transcript"
             source = {
                 "index": len(ctx.sources) + 1,
                 "chunk_id": key,
-                "source_type": "resource",
+                "source_type": "video" if is_video_section else "resource",
                 "lesson_id": str(lesson.id),
+                "lesson_title": lesson.title,
                 "resource_title": f"Bài học · {lesson.title} · {section}",
                 "source_kind": provenance,
                 "summary": page[:240],
+                **({"timestamp_seconds": extra["at_seconds"]} if is_video_section and "at_seconds" in extra else {}),
+                **({"duration_seconds": extra["duration_seconds"]} if "duration_seconds" in extra else {}),
+                **({"thumbnail_url": extra["thumbnail_url"]} if "thumbnail_url" in extra else {}),
             }
             ctx.sources.append(source)
         extra["source_index"] = source["index"]
@@ -384,6 +413,9 @@ async def video_transcript(ctx, args):
             "lesson_title": info["lesson"].title,
             "source_kind": "youtube_transcript",
             "summary": page[:240],
+            "thumbnail_url": f"https://i.ytimg.com/vi/{video.file_id}/hqdefault.jpg",
+            **({"timestamp_seconds": int(seconds)} if seconds is not None else {}),
+            **({"duration_seconds": int(video.duration)} if video.duration else {}),
         }
         ctx.sources.append(source)
     return {
@@ -400,4 +432,118 @@ async def video_transcript(ctx, args):
         "total_characters": len(full),
         "content_hash": evidence.content_hash,
         "notice": "Phụ đề nguồn video. Có thể chỉ gồm cửa sổ đang xem hoặc trích đoạn đại diện; đọc read_scope, không nhận đã đọc toàn bộ. Trả lời ngắn theo bằng chứng này trước khi đọc thêm.",
+    }
+
+
+def _format_mmss(seconds: float | int | None) -> str | None:
+    if seconds is None:
+        return None
+    val = max(0, int(seconds))
+    mins, secs = divmod(val, 60)
+    return f"{mins:02d}:{secs:02d}"
+
+
+async def struggle_context(ctx, args):
+    """Aggregate read-only learner difficulty signals for the active lesson:
+    video timestamp/rewinds/pauses, learner notes around current timestamp, and recent quiz attempts."""
+    from app.db.models.quiz_attempts import QuizAttempt
+
+    info = await target(ctx)
+    lesson, course = info["lesson"], info["course"]
+    snapshot = getattr(ctx.session, "snapshot", None) or {}
+    video_snap = snapshot.get("video") if isinstance(snapshot.get("video"), dict) else None
+    current_sec = video_snap.get("current_time") if video_snap else None
+
+    # 1. Learner notes in this lesson (highlight ones near current video second)
+    note_rows = (
+        await ctx.db.scalars(
+            select(LessonNotes)
+            .where(LessonNotes.lesson_id == lesson.id, LessonNotes.user_id == ctx.user.id)
+            .order_by(LessonNotes.time_seconds.asc().nullslast(), LessonNotes.id.desc())
+            .limit(12)
+        )
+    ).all()
+    notes_data = [
+        {
+            "time_seconds": int(n.time_seconds) if n.time_seconds is not None else None,
+            "time_label": _format_mmss(n.time_seconds),
+            "content": (n.content or "")[:400],
+            "near_current": (
+                current_sec is not None
+                and n.time_seconds is not None
+                and abs(float(n.time_seconds) - float(current_sec)) <= 90
+            ),
+        }
+        for n in note_rows
+    ]
+
+    # 2. Recent server-graded quiz attempts in this lesson (never expose hidden answer keys)
+    attempts = (
+        await ctx.db.scalars(
+            select(QuizAttempt)
+            .where(QuizAttempt.user_id == ctx.user.id, QuizAttempt.lesson_id == lesson.id)
+            .order_by(QuizAttempt.created_at.desc())
+            .limit(3)
+        )
+    ).all()
+    quiz_attempts = []
+    for att in attempts:
+        total = int(att.total or 0)
+        correct = int(att.correct or 0)
+        pct = round((correct / total) * 100) if total > 0 else 0
+        wrong_count = max(0, total - correct)
+        quiz_attempts.append(
+            {
+                "correct": correct,
+                "total": total,
+                "percent": pct,
+                "wrong_count": wrong_count,
+                "created_at": att.created_at.isoformat() if att.created_at else None,
+            }
+        )
+
+    # 3. Synthesize human-readable difficulty indicators from live video snapshot + DB records
+    indicators: list[str] = []
+    if video_snap:
+        if current_sec is not None:
+            dur = video_snap.get("duration")
+            indicators.append(
+                f"Đang xem bài video tại mốc {_format_mmss(current_sec)}"
+                + (f" / {_format_mmss(dur)}" if dur else "")
+                + (" (đang tạm dừng)" if not video_snap.get("is_playing") else " (đang phát)")
+            )
+        replayed = video_snap.get("replayed_seconds") or []
+        if replayed:
+            labels = ", ".join(filter(None, (_format_mmss(s) for s in replayed[:5])))
+            indicators.append(f"Học viên đã tua lại xem nhiều lần quanh mốc: {labels}")
+        if (video_snap.get("pause_duration_seconds") or 0) >= 15:
+            indicators.append(f"Đã dừng video khoảng {int(video_snap['pause_duration_seconds'])} giây tại vị trí này")
+        wrong_qs = video_snap.get("recent_wrong_questions") or []
+        if wrong_qs:
+            indicators.append("Câu quiz vừa trả lời sai: " + "; ".join(str(q)[:120] for q in wrong_qs[:3]))
+        if video_snap.get("struggle_summary"):
+            indicators.append(str(video_snap["struggle_summary"])[:300])
+    if quiz_attempts and quiz_attempts[0]["wrong_count"] > 0:
+        latest = quiz_attempts[0]
+        indicators.append(
+            f"Lần làm quiz gần nhất đạt {latest['correct']}/{latest['total']} ({latest['percent']}%), còn {latest['wrong_count']} câu chưa đúng"
+        )
+
+    return {
+        "lesson_id": str(lesson.id),
+        "lesson_title": lesson.title,
+        "course_title": course.title,
+        "lesson_type": lesson.lesson_type,
+        "video_position": {
+            "current_time": float(current_sec) if current_sec is not None else None,
+            "time_label": _format_mmss(current_sec),
+            "duration": video_snap.get("duration") if video_snap else None,
+            "is_playing": video_snap.get("is_playing") if video_snap else None,
+            "watch_coverage_percent": video_snap.get("watch_coverage_percent") if video_snap else None,
+            "replayed_seconds": (video_snap.get("replayed_seconds") or [])[:8] if video_snap else [],
+            "rewind_count": video_snap.get("rewind_count") if video_snap else None,
+        },
+        "notes": notes_data,
+        "recent_quiz_attempts": quiz_attempts,
+        "difficulty_indicators": indicators,
     }

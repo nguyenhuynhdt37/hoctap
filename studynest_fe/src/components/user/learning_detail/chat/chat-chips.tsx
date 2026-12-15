@@ -52,7 +52,7 @@ export const SourceList = memo(function SourceList({
                 onClick={() => onSourceClick(source)}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 bg-background border border-border rounded-lg hover:bg-primary-pastel/50 hover:border-primary-light hover:text-primary transition-colors text-xs text-muted-foreground max-w-full cursor-pointer"
               >
-                <span className="font-semibold text-primary">[{source.index}]</span>
+                <span className="font-semibold text-primary">[{source.index ?? idx + 1}]</span>
                 <Icon animated={false} className="w-3.5 h-3.5 flex-shrink-0" />
                 <span className="truncate max-w-[200px]">{label}</span>
               </button>

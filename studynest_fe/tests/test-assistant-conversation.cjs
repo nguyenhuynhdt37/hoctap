@@ -42,13 +42,66 @@ test('new conversation clears its messages and preserves an in-flight draft expl
   assert.equal(store.getState().threadId, 'thread-b');
 });
 
-test('source navigation retains only valid lesson timestamps and safe resource URLs', () => {
+test('source navigation retains only valid lesson timestamps, internal paths, and safe resource URLs', () => {
   const {sourceDestination} = load('source-navigation.ts');
   assert.deepEqual(sourceDestination({lesson_id:'lesson-1',timestamp_seconds:32}), {lessonId:'lesson-1',seconds:32});
   assert.deepEqual(sourceDestination({lesson_id:'lesson-1',timestamp_seconds:-1}), {lessonId:'lesson-1'});
   assert.deepEqual(sourceDestination({lesson_id:'lesson-1',timestamp_seconds:NaN}), {lessonId:'lesson-1'});
+  assert.deepEqual(sourceDestination({url_path:'/course/toan-12'}), {path:'/course/toan-12'});
+  assert.deepEqual(sourceDestination({url_path:'/learning/toan-12?lesson_id=1'}), {path:'/learning/toan-12?lesson_id=1'});
+  assert.equal(sourceDestination({url_path:'//evil.com/phish'}), null);
   assert.equal(sourceDestination({resource_url:'javascript:alert(1)'}), null);
   assert.deepEqual(sourceDestination({resource_url:'https://example.com/lesson'}), {url:'https://example.com/lesson'});
+});
+
+test('conversation history drawer uses opaque Cloudy Blue surface and close button', () => {
+  const historySrc = fs.readFileSync(path.resolve(__dirname, '../src/components/user/assistant/conversation-history.tsx'), 'utf8');
+  const panelSrc = fs.readFileSync(path.resolve(__dirname, '../src/components/user/assistant/account-panel.tsx'), 'utf8');
+  assert.ok(historySrc.includes('flex h-full flex-col bg-surface'));
+  assert.ok(!historySrc.includes('bg-primary-light/40'));
+  assert.ok(historySrc.includes('aria-label="Đóng lịch sử"'));
+  assert.ok(panelSrc.includes('LiveContextBar'));
+  assert.ok(panelSrc.includes('onActionPrompt'));
+});
+
+test('rich cards render course thumbnails, video moments with struggle hints, and quick actions', () => {
+  const React = require('../node_modules/react');
+  const {renderToStaticMarkup} = require('../node_modules/react-dom/server');
+  const file = path.resolve(__dirname, '../src/components/user/learning_detail/chat/rich-cards.tsx');
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX}}).outputText;
+  const mod = {exports: {}};
+  function resolve(id) {
+    if (id === 'react' || id === 'react/jsx-runtime') return require(require.resolve(id, {paths: [path.dirname(file)]}));
+    if (id === 'pulsoicon-react') return new Proxy({}, {get: () => () => null});
+    if (id === '@/components/ui/button') return {Button: ({children, leftIcon, ...props}) => React.createElement('button', props, leftIcon, children)};
+    if (id === '@/lib/utils/helpers/image') return {getImageUrl: url => url};
+    return require(require.resolve(id, {paths: [path.dirname(file)]}));
+  }
+  new Function('module', 'exports', 'require', code)(mod, mod.exports, resolve);
+  const {CourseRichCards, VideoMomentCards, AssistantActionBar} = mod.exports;
+  const html = renderToStaticMarkup(React.createElement(React.Fragment, null,
+    React.createElement(CourseRichCards, {
+      courses: [{source_type: 'course', course_id: 'c1', course_title: 'Toán 12 Chuyên đề', thumbnail_url: 'https://cdn.test/toan.jpg', url_path: '/course/toan-12', price: '0', level: 'THPT'}],
+      onSourceClick: () => {},
+    }),
+    React.createElement(VideoMomentCards, {
+      videos: [{source_type: 'video', lesson_id: 'l1', lesson_title: 'Đạo hàm cơ bản', thumbnail_url: 'https://img.youtube.com/vi/abc/hqdefault.jpg', timestamp_seconds: 95, duration_seconds: 600, difficulty_hint: 'Bạn vừa tua lại 3 lần quanh mốc 01:30'}],
+      currentLessonId: 'l1',
+      onSourceClick: () => {},
+    }),
+    React.createElement(AssistantActionBar, {
+      actions: [{source_type: 'action', action_kind: 'seek', action_label: 'Tua lại 15 giây (01:20)', lesson_id: 'l1', timestamp_seconds: 80}],
+      onSourceClick: () => {},
+      onActionPrompt: () => {},
+    }),
+  ));
+  assert.ok(html.includes('Toán 12 Chuyên đề'));
+  assert.ok(html.includes('https://cdn.test/toan.jpg'));
+  assert.ok(html.includes('Xem khóa học'));
+  assert.ok(html.includes('Đạo hàm cơ bản'));
+  assert.ok(html.includes('Tua tới 01:35'));
+  assert.ok(html.includes('tua lại 3 lần'));
+  assert.ok(html.includes('Tua lại 15 giây (01:20)'));
 });
 
 test('the chat page hides the floating assistant and preserves the page content', () => {
