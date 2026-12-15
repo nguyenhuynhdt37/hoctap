@@ -475,7 +475,8 @@ class AgentService:
         if cached is not None:
             return cached
         usage = dict(run.usage or {})
-        if usage.get('tool_calls', 0) >= min(4, max(1, settings.AGENT_MAX_TOOL_CALLS or 4)):
+        tool_limit = min(8, max(6, settings.AGENT_MAX_TOOL_CALLS or 6))
+        if usage.get('tool_calls', 0) >= tool_limit:
             raise HTTPException(429, 'Đã đạt giới hạn đọc dữ liệu của lượt hỏi đáp.')
         usage['tool_calls'] = usage.get('tool_calls', 0) + 1
         run.usage = usage
@@ -563,6 +564,37 @@ class AgentService:
         from app.agent.vision import thread_images
         run = self.run
         result = {'account': {'display_name': getattr(self.user, 'fullname', None)}}
+        snapshot = getattr(self.session, 'snapshot', None) or {}
+        if snapshot or getattr(self.session, 'route', None) or getattr(self.session, 'lesson_id', None):
+            video = snapshot.get('video') if isinstance(snapshot.get('video'), dict) else None
+            live_screen = {
+                key: snapshot.get(key)
+                for key in ('route', 'course_title', 'lesson_title', 'lesson_type', 'page_title', 'active_tab', 'quiz')
+                if snapshot.get(key) is not None
+            }
+            if 'route' not in live_screen and getattr(self.session, 'route', None):
+                live_screen['route'] = self.session.route
+            if video:
+                cur = video.get('current_time')
+                dur = video.get('duration')
+                fmt = lambda s: f"{max(0, int(s)) // 60:02d}:{max(0, int(s)) % 60:02d}" if isinstance(s, (int, float)) else None
+                live_screen['video'] = {
+                    'current_time': cur,
+                    'time_label': fmt(cur),
+                    'duration': dur,
+                    'duration_label': fmt(dur),
+                    'is_playing': bool(video.get('is_playing')),
+                    **({'playback_rate': video.get('playback_rate')} if video.get('playback_rate') else {}),
+                    **({'watch_coverage_percent': video.get('watch_coverage_percent')} if video.get('watch_coverage_percent') is not None else {}),
+                    **({'replayed_seconds': video.get('replayed_seconds')[:8]} if video.get('replayed_seconds') else {}),
+                    **({'rewind_count': video.get('rewind_count')} if video.get('rewind_count') else {}),
+                    **({'pause_duration_seconds': video.get('pause_duration_seconds')} if video.get('pause_duration_seconds') else {}),
+                    **({'quiz_best_percent': video.get('quiz_best_percent')} if video.get('quiz_best_percent') is not None else {}),
+                    **({'recent_wrong_questions': video.get('recent_wrong_questions')[:5]} if video.get('recent_wrong_questions') else {}),
+                    **({'struggle_summary': video.get('struggle_summary')} if video.get('struggle_summary') else {}),
+                }
+            if live_screen:
+                result['live_screen'] = live_screen
         self.vision_images = []
         if run.thread_id:
             memory = MemoryService(self.db, self.user.id)
@@ -605,7 +637,10 @@ class AgentService:
             message=re.sub(r'\[(\d+)\]',lambda match:match.group(0) if int(match.group(1)) in indices else '[nguồn chưa xác minh]',message)
             await self._emit_async(run,'citation.validation',{'valid':False,'invalid_indices':sorted(invalid)})
         run.response = message[:20000]
-        citations = list({str(s.get('chunk_id')):s for s in self.sources}.values())
+        citations = list({
+            f"{s.get('source_type')}:{s.get('chunk_id') or s.get('course_id') or s.get('action_label') or s.get('index')}": s
+            for s in self.sources
+        }.values())
         msg_id = uuid4()
         if run.thread_id and persist_message:
             self.db.add(TutorChatMessages(id=msg_id,thread_id=run.thread_id,user_id=self.user.id,role='assistant',content=run.response,sources=citations))

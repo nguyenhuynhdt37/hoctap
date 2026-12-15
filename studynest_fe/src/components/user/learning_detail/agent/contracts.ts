@@ -7,9 +7,25 @@ export interface ScreenContextSnapshot {
   course_id?: string;
   lesson_id?: string;
   exercise_id?: string;
+  course_title?: string;
+  lesson_title?: string;
+  lesson_type?: string;
+  page_title?: string;
   active_tab?: string;
   active_panel?: string;
-  video?: { current_time: number; duration?: number; is_playing: boolean; playback_rate?: number };
+  video?: {
+    current_time: number;
+    duration?: number;
+    is_playing: boolean;
+    playback_rate?: number;
+    watch_coverage_percent?: number;
+    replayed_seconds?: number[];
+    rewind_count?: number;
+    pause_duration_seconds?: number;
+    quiz_best_percent?: number;
+    recent_wrong_questions?: string[];
+    struggle_summary?: string;
+  };
   editor?: { active_file_id?: string; revision: number; is_dirty: boolean; selection?: { start: number; end: number } };
   quiz?: { quiz_id?: string; question_id?: string; state?: string };
 }

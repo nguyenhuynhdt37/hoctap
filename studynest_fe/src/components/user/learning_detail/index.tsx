@@ -371,7 +371,12 @@ function LearningDetail(props: LearningDetailProps) {
     if (openTutor) window.dispatchEvent(new Event("maymay:open-assistant"));
   }, [openTutor]);
   useAgentSnapshot("learning", () => ({
-    course_id: courseData?.id, lesson_id: initialActiveLesson?.id, active_tab: activeTab,
+    course_id: courseData?.id,
+    course_title: courseData?.title,
+    lesson_id: initialActiveLesson?.id,
+    lesson_title: initialActiveLesson?.title,
+    lesson_type: initialActiveLesson?.lesson_type,
+    active_tab: activeTab,
     active_panel: sidebarOpen ? "sidebar" : "content",
   }));
   const notifyAgent = agent?.changed;

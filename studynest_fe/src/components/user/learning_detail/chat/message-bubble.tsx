@@ -5,16 +5,18 @@ import { Bot } from "pulsoicon-react";
 import { TutorMessage, MessageSource } from "@/types/user/tutor-chat";
 import MarkdownRenderer from "./markdown-renderer";
 import { SourceList } from "./chat-chips";
+import { AssistantActionBar, CourseRichCards, VideoMomentCards } from "./rich-cards";
 import { getImageUrl } from "@/lib/utils/helpers/image";
 import { ImagePreviewModal } from "@/components/ui/image-preview-modal";
 
 interface Props {
   message: TutorMessage;
   onSourceClick: (source: MessageSource) => void;
+  onActionPrompt?: (prompt: string) => void;
   currentLessonId?: string;
 }
 
-function MessageBubble({ message, onSourceClick, currentLessonId }: Props) {
+function MessageBubble({ message, onSourceClick, onActionPrompt, currentLessonId }: Props) {
   const isUser = message.role === "user";
   const [viewingImage, setViewingImage] = useState<string | null>(null);
   const timeStr =
@@ -107,14 +109,43 @@ function MessageBubble({ message, onSourceClick, currentLessonId }: Props) {
         </div>
       )}
 
-      {/* Sources */}
-      {message.sources && message.sources.length > 0 && (
-        <SourceList
-          sources={message.sources as MessageSource[]}
-          onSourceClick={onSourceClick}
-          currentLessonId={currentLessonId}
-        />
-      )}
+      {/* Rich Cards (Khóa học có hình ảnh, Mốc video kèm giây, Nguồn trích dẫn, Phím bấm hành động) */}
+      {message.sources && message.sources.length > 0 && (() => {
+        const allSources = message.sources as MessageSource[];
+        const courseSources = allSources.filter((s) => s.source_type === "course");
+        const videoCards = allSources.filter(
+          (s) =>
+            s.source_type === "video" &&
+            (Boolean(s.thumbnail_url) || typeof s.timestamp_seconds === "number"),
+        );
+        const actionSources = allSources.filter((s) => s.source_type === "action");
+        const citationSources = allSources.filter(
+          (s) =>
+            s.source_type !== "course" &&
+            s.source_type !== "action" &&
+            typeof s.index === "number",
+        );
+        return (
+          <>
+            <CourseRichCards courses={courseSources} onSourceClick={onSourceClick} />
+            <VideoMomentCards
+              videos={videoCards}
+              currentLessonId={currentLessonId}
+              onSourceClick={onSourceClick}
+            />
+            <SourceList
+              sources={citationSources}
+              onSourceClick={onSourceClick}
+              currentLessonId={currentLessonId}
+            />
+            <AssistantActionBar
+              actions={actionSources}
+              onSourceClick={onSourceClick}
+              onActionPrompt={onActionPrompt}
+            />
+          </>
+        );
+      })()}
     </div>
   );
 }

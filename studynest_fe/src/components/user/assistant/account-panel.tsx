@@ -17,6 +17,7 @@ import { ChatImageAttachments, ChatImagePreviews } from './chat-images';
 import { DictationButton } from './dictation-button';
 import { useAssistantConversation } from './conversation-context';
 import { ConversationHistory } from './conversation-history';
+import { LiveContextBar } from './live-context-bar';
 import { sourceDestination } from './source-navigation';
 import type { MessageSource, TutorMessage } from '@/types/user/tutor-chat';
 
@@ -98,6 +99,7 @@ function AssistantPanel() {
     const destination = sourceDestination(source);
     if (!destination) return;
     if ('url' in destination) { window.open(destination.url, '_blank', 'noopener,noreferrer'); return; }
+    if ('path' in destination) { router.push(destination.path); return; }
     if (destination.lessonId === agent?.snapshot().lesson_id && destination.seconds !== undefined) {
       const seek = (window as unknown as Record<string, unknown>)[`seekVideo_${destination.lessonId}`];
       if (typeof seek === 'function') { if (seek(destination.seconds) !== false) return; }
@@ -108,6 +110,13 @@ function AssistantPanel() {
       router.push(`/learning/${encodeURIComponent(data.course_slug)}?${params}`);
     }).catch(() => setError('Chưa mở được bài học nguồn hoặc quyền truy cập đã thay đổi.'));
   }, [agent, router, setError]);
+
+  const seekActiveVideo = useCallback((targetLessonId: string, seconds: number) => {
+    const seek = (window as unknown as Record<string, unknown>)[`seekVideo_${targetLessonId}`];
+    if (typeof seek === 'function') {
+      seek(seconds);
+    }
+  }, []);
 
   const submitMessage = async (text = store.getState().draft) => {
     if (!agent || store.getState().sending || store.getState().loading || agent.busy || dictating || voice?.active || !attachments.ready) return false;
@@ -148,22 +157,22 @@ function AssistantPanel() {
   };
 
   return <div className="relative flex h-full min-h-0 overflow-hidden bg-surface">
-    <aside className={`${historyOpen ? 'absolute inset-y-0 left-0 z-30 flex w-72 max-w-[85%] shadow-xl' : fullPage ? 'hidden md:flex md:w-64 lg:w-72' : 'hidden'} shrink-0 flex-col border-r border-border`}>
-      <ConversationHistory activeId={threadId} refresh={`${threadId}-${messages.length}`} disabled={blocked} onSelect={id => void selectChat(id)} onNew={() => void newChat()} onClose={() => setHistoryOpen(false)} />
+    <aside className={`${historyOpen ? 'absolute inset-y-0 left-0 z-30 flex w-72 max-w-[85%] bg-surface shadow-[12px_0_32px_-12px_rgba(53,111,167,0.28)]' : fullPage ? 'hidden md:flex md:w-64 lg:w-72 bg-surface' : 'hidden'} shrink-0 flex-col border-r border-border`}>
+      <ConversationHistory activeId={threadId} refresh={`${threadId}-${messages.length}`} disabled={blocked} showClose={!fullPage || historyOpen} onSelect={id => void selectChat(id)} onNew={() => void newChat()} onClose={() => setHistoryOpen(false)} />
     </aside>
-    {historyOpen && <button aria-label="Đóng bảng lịch sử" className="absolute inset-0 z-20 bg-foreground/15" onClick={() => setHistoryOpen(false)} />}
+    {historyOpen && <button type="button" aria-label="Đóng bảng lịch sử" className="absolute inset-0 z-20 bg-foreground/25 backdrop-blur-[2px]" onClick={() => setHistoryOpen(false)} />}
     <div data-agent-private className="relative flex h-full min-w-0 min-h-0 flex-1 flex-col bg-surface"
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
     onDrop={event => { const files = Array.from(event.dataTransfer.files); if (files.length) {
       event.preventDefault(); if (!sending && !dictating && !voice?.active) void attachments.add(files);
     } }}>
-    <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+    <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 py-2">
       <div className="flex min-w-0 items-center gap-2">
-        <Button size="icon" variant="ghost" aria-label="Mở lịch sử trò chuyện" onClick={() => setHistoryOpen(value => !value)} className={fullPage ? 'md:hidden' : ''}><History size={18} /></Button>
+        <Button size="icon" variant="ghost" aria-label="Mở lịch sử trò chuyện" onClick={() => setHistoryOpen(value => !value)} className={fullPage ? 'md:hidden' : ''}><History size={18} animated={false} /></Button>
         <div className="min-w-0">
         <Button size="sm" variant="pastel" onClick={() => void newChat()} disabled={sending || agent?.busy || loading || dictating || voice?.active}
           leftIcon={<SquarePen animated={false} size="1em" />}>Đoạn chat mới</Button>
-        <p className="mt-1 truncate text-xs text-muted-foreground">{lessonId ? 'Đang hỏi về bài học hiện tại' : 'Hỏi đáp và tư vấn học tập'}</p>
+        <p className="mt-1 truncate text-xs text-muted-foreground">{lessonId ? 'Đang đồng hành cùng bài học hiện tại' : 'Hỏi đáp và tư vấn học tập'}</p>
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -172,6 +181,7 @@ function AssistantPanel() {
         <AssistantSettings />
       </div>
     </header>
+    <LiveContextBar disabled={blocked} onQuickPrompt={prompt => void submitMessage(prompt)} onSeekVideo={seekActiveVideo} />
     <AgentStatus />
     {error && <Alert variant="warning" className="mx-3 mt-2 text-xs">{error}
       <Button size="sm" variant="ghost" disabled={sending || loading} onClick={() => void load(undefined, true).then(() => setError('')).catch(() => undefined)}>Tải lại lịch sử</Button>
@@ -189,7 +199,7 @@ function AssistantPanel() {
           className="flex w-full items-center gap-2 rounded-xl border border-border px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-primary-light disabled:opacity-50">
           <BookOpen animated={false} className="h-4 w-4 shrink-0 text-primary" />{prompt}</button>)}</div>
       </div>}
-      {messages.map(message => <MessageBubble key={message.id} message={message} onSourceClick={sourceClick} currentLessonId={lessonId} />)}
+      {messages.map(message => <MessageBubble key={message.id} message={message} onSourceClick={sourceClick} onActionPrompt={prompt => void submitMessage(prompt)} currentLessonId={lessonId} />)}
       <div ref={end} />
     </div>
     <ChatImagePreviews attachments={attachments} />

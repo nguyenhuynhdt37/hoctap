@@ -48,6 +48,13 @@ class VideoSnapshot(Contract):
     duration: float | None = Field(default=None, ge=0, le=1_000_000)
     is_playing: bool
     playback_rate: float | None = Field(default=None, gt=0, le=4)
+    watch_coverage_percent: int | None = Field(default=None, ge=0, le=100)
+    replayed_seconds: list[int] = Field(default_factory=list, max_length=12)
+    rewind_count: int | None = Field(default=None, ge=0, le=500)
+    pause_duration_seconds: int | None = Field(default=None, ge=0, le=86400)
+    quiz_best_percent: int | None = Field(default=None, ge=0, le=100)
+    recent_wrong_questions: list[str] = Field(default_factory=list, max_length=5)
+    struggle_summary: str | None = Field(default=None, max_length=300)
 
 
 class Selection(Contract):
@@ -83,6 +90,10 @@ class ScreenSnapshot(Contract):
     course_id: UUID | None = None
     lesson_id: UUID | None = None
     exercise_id: UUID | None = None
+    course_title: str | None = Field(default=None, max_length=300)
+    lesson_title: str | None = Field(default=None, max_length=300)
+    lesson_type: str | None = Field(default=None, max_length=40)
+    page_title: str | None = Field(default=None, max_length=300)
     capabilities: list[str] | None = Field(default=None, max_length=50)
     active_tab: str | None = Field(default=None, max_length=50)
     active_panel: str | None = Field(default=None, max_length=50)

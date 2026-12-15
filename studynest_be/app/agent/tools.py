@@ -106,12 +106,28 @@ def register(tool: ToolDefinition):
 
 
 async def lesson_info(ctx, args):
+    import re
+    from app.db.models.database import LessonVideos
+
     info = await ctx.validate_lesson_async()
     lesson, course = info["lesson"], info["course"]
     completed = await ctx.db.scalar(select(LessonProgress.is_completed).where(
         LessonProgress.user_id == ctx.user.id, LessonProgress.lesson_id == lesson.id))
-    return {"lesson_id": str(lesson.id), "course_id": str(course.id), "title": lesson.title,
-            "course_title": course.title, "lesson_type": lesson.lesson_type,
+    video = await ctx.db.get(LessonVideos, lesson.id) if lesson.lesson_type == "video" else None
+    youtube_id = (
+        video.file_id
+        if video and re.fullmatch(r"[A-Za-z0-9_-]{11}", video.file_id or "")
+        else None
+    )
+    thumbnail_url = (
+        f"https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"
+        if youtube_id
+        else course.thumbnail_url
+    )
+    return {"lesson_id": str(lesson.id), "course_id": str(course.id), "course_slug": course.slug,
+            "title": lesson.title, "course_title": course.title, "lesson_type": lesson.lesson_type,
+            "thumbnail_url": thumbnail_url, "youtube_id": youtube_id,
+            "duration_seconds": int(video.duration) if video and video.duration else None,
             "description": (lesson.description or "")[:6000], "outcomes": lesson.outcomes or [],
             "is_completed": bool(completed), "progress_evidence": "stored_progress_not_mastery"}
 
@@ -166,6 +182,7 @@ async def course(ctx, args):
         )
     )
     return {"id": str(value.id), "slug": value.slug, "is_enrolled": enrolled,
+            "thumbnail_url": value.thumbnail_url, "level": value.level,
             "url_path": f"/course/{value.slug}", "learning_path": f"/learning/{value.slug}",
             "recommended_path": f"/learning/{value.slug}" if enrolled else f"/course/{value.slug}",
             "title": value.title, "description": (value.description or "")[:7000],
@@ -247,6 +264,7 @@ from app.agent.learning_context import (
     content,
     course_context,
     notes,
+    struggle_context,
     video_transcript,
 )
 
@@ -254,6 +272,7 @@ for tool in [
     ToolDefinition('learning.get_course_context', 'Đọc mục tiêu và mục lục theo thứ tự, chỉ rõ bài đang kích hoạt. Có next_offset thì dùng offset đọc tiếp toàn bộ khóa.', CoursePage, handler=course_context),
     ToolDefinition('learning.get_lesson_content', 'Đọc đủ nội dung bài được phép trong khóa: overview/transcript/resources/notes/exercises/quiz. Có next_offset thì đọc tiếp; không có đáp án/hidden tests.', ContentPage, handler=content),
     ToolDefinition('learning.get_notes', 'Đọc ghi chú riêng của học viên trong bài đang kích hoạt, gồm mốc giây; không tự ghi nhớ dài hạn.', Empty, handler=notes),
+    ToolDefinition('learning.get_struggle_context', 'Đọc tổng hợp ngữ cảnh khó khăn học viên đang gặp trong bài: mốc giây video, đoạn tua lại, ghi chú gần giây hiện tại và kết quả quiz gần đây.', Empty, handler=struggle_context),
     ToolDefinition('learning.fetch_video_transcript', 'Khi nội dung video chưa có trong bài: đọc phụ đề YouTube thật của bài được phép; dùng offset đọc đủ. Không tự sinh transcript.', ContentPage, timeout_seconds=20, handler=video_transcript),
 ]:
     register(tool)

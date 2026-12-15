@@ -140,10 +140,10 @@ export interface SendMessageRequest {
   images?: ImageInput[];
 }
 
-// Source từ API response - cấu trúc mới từ backend
+// Source từ API response - cấu trúc mới từ backend (bao gồm cả thẻ khóa học, mốc video & phím bấm hành động)
 export interface MessageSource {
-  index: number;
-  source_type: "video" | "resource" | "quiz" | "code";
+  index?: number;
+  source_type: "video" | "resource" | "quiz" | "code" | "course" | "action";
   chunk_id?: string;
   similarity?: number;
 
@@ -152,6 +152,25 @@ export interface MessageSource {
   lesson_title?: string;
   chunk_index?: number;
   timestamp_seconds?: number;
+  duration_seconds?: number;
+  difficulty_hint?: string;
+
+  // Course card source
+  course_id?: string;
+  course_slug?: string;
+  course_title?: string;
+  thumbnail_url?: string;
+  url_path?: string;
+  is_enrolled?: boolean;
+  progress?: number;
+  price?: string;
+  currency?: string;
+  level?: string;
+
+  // Interactive action button
+  action_kind?: "seek" | "navigate" | "prompt";
+  action_label?: string;
+  action_prompt?: string;
 
   // Resource source
   resource_id?: string;

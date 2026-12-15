@@ -108,6 +108,10 @@ export default function VideoLesson({
   const lastCheckTimeRef = useRef<number>(Date.now());
   const persistTickRef = useRef<number>(0);
   const completedTriggeredRef = useRef<boolean>(false);
+  const replayedSecondsRef = useRef<number[]>([]);
+  const rewindCountRef = useRef<number>(0);
+  const pausedAtRef = useRef<number | null>(null);
+  const recentWrongQuestionsRef = useRef<string[]>([]);
 
   const [effectiveDuration, setEffectiveDuration] = useState<number>(
     Math.max(1, Math.floor(lesson.duration || 180)),
@@ -149,6 +153,10 @@ export default function VideoLesson({
     previousTimeRef.current = null;
     lastCheckTimeRef.current = Date.now();
     completedTriggeredRef.current = false;
+    replayedSecondsRef.current = [];
+    rewindCountRef.current = 0;
+    pausedAtRef.current = null;
+    recentWrongQuestionsRef.current = [];
 
     setEffectiveDuration(initialDur);
     setWatchedCount(clampedSet.size);
@@ -254,19 +262,64 @@ export default function VideoLesson({
   const readVideo = () => {
     const player = playerRef.current;
     if (!player?.getCurrentTime || !isReady) throw new Error("Trình phát video chưa sẵn sàng.");
+    const rawTime = Number(player.getCurrentTime());
+    const rawDuration = Number(player.getDuration?.() ?? 0);
+    const rawRate = Number(player.getPlaybackRate?.() ?? 1);
     return {
-      current_time: Number(player.getCurrentTime()),
-      duration: Number(player.getDuration()),
+      current_time: Number.isFinite(rawTime) ? Math.max(0, Math.min(1_000_000, rawTime)) : 0,
+      duration: Number.isFinite(rawDuration) && rawDuration > 0 ? Math.min(1_000_000, rawDuration) : undefined,
       is_playing: player.getPlayerState() === 1,
       player_state: Number(player.getPlayerState()),
-      playback_rate: Number(player.getPlaybackRate()),
+      playback_rate: Number.isFinite(rawRate) && rawRate > 0 && rawRate <= 4 ? rawRate : undefined,
       lesson_id: lesson.id,
     };
   };
   useAgentSnapshot("video", () => {
     try {
       const { lesson_id: _lesson, player_state: _state, ...video } = readVideo();
-      return { video };
+      const coverage = Math.max(
+        0,
+        Math.min(
+          100,
+          Math.round((watchedSecondsRef.current.size / Math.max(1, effectiveDurationRef.current)) * 100),
+        ),
+      );
+      const pauseSec = pausedAtRef.current
+        ? Math.max(0, Math.min(86400, Math.floor((Date.now() - pausedAtRef.current) / 1000)))
+        : 0;
+      const replayed = replayedSecondsRef.current
+        .filter((s) => Number.isFinite(s) && s >= 0)
+        .map((s) => Math.floor(s))
+        .slice(-12);
+      const rewindCount = Math.max(0, Math.min(500, rewindCountRef.current));
+      const quizBest = Math.max(0, Math.min(100, Math.round(quizBestPercentRef.current)));
+      const wrongQs = recentWrongQuestionsRef.current
+        .map((q) => String(q || "").trim().slice(0, 200))
+        .filter(Boolean)
+        .slice(0, 5);
+      const parts: string[] = [];
+      if (rewindCount >= 2 && replayed.length > 0) {
+        const last = replayed[replayed.length - 1];
+        parts.push(`Đã tua lại ${rewindCount} lần quanh ${Math.floor(last / 60).toString().padStart(2, "0")}:${(last % 60).toString().padStart(2, "0")}`);
+      }
+      if (pauseSec >= 20) {
+        parts.push(`Đang dừng ${pauseSec}s tại mốc hiện tại`);
+      }
+      if (wrongQs.length > 0) {
+        parts.push(`Còn ${wrongQs.length} câu quiz chưa đúng`);
+      }
+      return {
+        video: {
+          ...video,
+          watch_coverage_percent: coverage,
+          ...(replayed.length ? { replayed_seconds: replayed } : {}),
+          ...(rewindCount > 0 ? { rewind_count: rewindCount } : {}),
+          ...(pauseSec > 0 ? { pause_duration_seconds: pauseSec } : {}),
+          ...(quizBest > 0 ? { quiz_best_percent: quizBest } : {}),
+          ...(wrongQs.length ? { recent_wrong_questions: wrongQs } : {}),
+          ...(parts.length ? { struggle_summary: parts.join(" · ").slice(0, 280) } : {}),
+        },
+      };
     } catch {
       return {};
     }
@@ -305,6 +358,8 @@ export default function VideoLesson({
       if (event.data === 1) {
         // Playing
         setIsPaused(false);
+        pausedAtRef.current = null;
+        agent?.changed();
         const ytDur = Number(player.getDuration?.() || 0);
         const currentDur = ytDur > 0 ? Math.floor(ytDur) : effectiveDurationRef.current;
         if (ytDur > 0 && Math.floor(ytDur) !== effectiveDurationRef.current) {
@@ -353,6 +408,14 @@ export default function VideoLesson({
                 if (persistTickRef.current % 4 === 0) {
                   saveStoredMastery(lesson.id, watchedSecondsRef.current, quizBestPercentRef.current);
                 }
+              } else if (delta < -3) {
+                // Ghi nhận học sinh tua ngược lại để xem lại đoạn khó hiểu
+                rewindCountRef.current += 1;
+                const mark = Math.max(0, Math.floor(currentTime));
+                const list = replayedSecondsRef.current;
+                if (!list.length || Math.abs(list[list.length - 1] - mark) >= 5) {
+                  replayedSecondsRef.current = [...list.slice(-11), mark];
+                }
               } else if (delta > maxAllowedJump) {
                 // Phát hiện tua nhảy cóc tới trước → không cộng giây bị bỏ qua
                 setIsFastForwarding(true);
@@ -376,14 +439,16 @@ export default function VideoLesson({
       if (event.data === 2 || event.data === 0) {
         // Paused or Ended
         setIsPaused(true);
+        pausedAtRef.current = event.data === 2 ? Date.now() : null;
         if (trackingIntervalRef.current) {
           clearInterval(trackingIntervalRef.current);
           trackingIntervalRef.current = null;
         }
         saveStoredMastery(lesson.id, watchedSecondsRef.current, quizBestPercentRef.current);
+        agent?.changed();
       }
     },
-    [lesson.id],
+    [lesson.id, agent],
   );
 
   // Đăng ký window helpers cho NotesTab & Seek từ Heatmap
@@ -466,15 +531,22 @@ export default function VideoLesson({
 
     // Tính trước điểm phía client để đảm bảo phản hồi mượt ngay cả khi API lưu điểm chậm/lỗi
     let localCorrect = 0;
+    const wrongTitles: string[] = [];
     const answers = quizzes.map((quiz) => {
       const idx = selectedAnswers[quiz.id];
       const chosen = idx !== undefined ? quiz.options[idx] : undefined;
-      if (chosen?.is_correct) localCorrect += 1;
+      if (chosen?.is_correct) {
+        localCorrect += 1;
+      } else if (quiz.question) {
+        wrongTitles.push(quiz.question.slice(0, 120));
+      }
       return {
         question_id: quiz.id,
         option_id: chosen?.id || "",
       };
     });
+    recentWrongQuestionsRef.current = wrongTitles.slice(0, 5);
+    agent?.changed();
 
     if (answers.some((answer) => !answer.option_id)) {
       setQuizSaveError("Hãy trả lời đầy đủ câu hỏi trước khi nộp bài.");
