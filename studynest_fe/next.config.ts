@@ -33,8 +33,18 @@ const socket = parseCspUrl(
   ["wss:", "ws:"],
 );
 const derivedSocket = backend?.origin.replace(/^http/, "ws");
+const frontendUrl = parseCspUrl(
+  process.env.NEXT_PUBLIC_URL_FRONTEND || "http://localhost:3000",
+  ["https:", "http:"],
+);
+const canonicalLocalOrigin = (frontendUrl?.origin || "http://localhost:3000").replace(
+  /^(https?:\/\/)(?:127\.0\.0\.1|\[::1\]|::1)(:\d+)?$/i,
+  "$1localhost$2",
+);
+const shouldRedirectLoopbackIp =
+  isDev || /^https?:\/\/localhost(?::\d+)?$/i.test(canonicalLocalOrigin);
 const devSocket = isDev
-  ? parseCspUrl(process.env.NEXT_PUBLIC_URL_FRONTEND || "http://localhost:3000", ["https:", "http:"])
+  ? parseCspUrl(canonicalLocalOrigin, ["https:", "http:"])
       ?.origin.replace(/^http/, "ws")
   : undefined;
 const assetOrigins = (process.env.CSP_ASSET_ORIGINS ?? "")
@@ -137,14 +147,27 @@ const nextConfig: NextConfig = {
     ];
   },
   async redirects() {
-    // YouTube từ chối nhúng video khi origin là địa chỉ IP (127.0.0.1) -> "This video is unavailable".
-    // Ở dev, đưa 127.0.0.1:3000 về localhost:3000 để iframe phát được.
-    if (!isDev) return [];
+    // YouTube từ chối nhúng video khi origin là địa chỉ IP (127.0.0.1 / [::1]) -> "This video is unavailable" (Error 153).
+    // Lưu ý: Trong Next.js, điều kiện `type: "host"` tự bỏ số cổng (:3000) nên phải khớp đúng hostname `127.0.0.1` / `[::1]`.
+    // Chỉ redirect yêu cầu điều hướng trang từ trình duyệt (`Accept: text/html`) để không làm gãy healthcheck nội bộ (`wget http://127.0.0.1:3000/login`) hay API/static.
+    if (!shouldRedirectLoopbackIp) return [];
     return [
       {
         source: "/:path*",
-        has: [{ type: "host", value: "127.0.0.1:3000" }],
-        destination: "http://localhost:3000/:path*",
+        has: [
+          { type: "host", value: "127.0.0.1" },
+          { type: "header", key: "accept", value: ".*text/html.*" },
+        ],
+        destination: `${canonicalLocalOrigin}/:path*`,
+        permanent: false,
+      },
+      {
+        source: "/:path*",
+        has: [
+          { type: "host", value: "[::1]" },
+          { type: "header", key: "accept", value: ".*text/html.*" },
+        ],
+        destination: `${canonicalLocalOrigin}/:path*`,
         permanent: false,
       },
     ];

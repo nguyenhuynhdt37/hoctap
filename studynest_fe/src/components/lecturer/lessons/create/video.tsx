@@ -1405,7 +1405,8 @@ const CreateVideoLesson = () => {
                     src={youtubeEmbedUrl}
                     title="Xem trước video YouTube"
                     className="h-full w-full"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                     allowFullScreen
                   />
                 ) : uploadMethod === "file" && videoObjectUrl ? (

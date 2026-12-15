@@ -519,7 +519,8 @@ export default function LecturerLessonPreview() {
                       src={`https://www.youtube.com/embed/${ytId}`}
                       title={lessonDetail.title}
                       className="h-full w-full"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                       allowFullScreen
                     />
                   ) : directVideoUrl ? (

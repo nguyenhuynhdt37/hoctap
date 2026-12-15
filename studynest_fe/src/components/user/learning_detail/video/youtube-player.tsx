@@ -1,7 +1,7 @@
 "use client";
 
 import { ActiveLessonResponse } from "@/types/user/activeLesson";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 declare global {
   interface Window {
@@ -15,6 +15,16 @@ interface YouTubePlayerProps {
   onPlayerReady: (event: any) => void;
   onPlayerStateChange: (event: any) => void;
   onVideoLoaded: () => void;
+}
+
+function isLoopbackIpHostname(hostname: string): boolean {
+  const clean = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return clean === "127.0.0.1" || clean === "::1";
+}
+
+function isRawIpHostname(hostname: string): boolean {
+  const clean = hostname.replace(/^\[|\]$/g, "");
+  return /^(\d{1,3}\.){3}\d{1,3}$/.test(clean) || clean.includes(":");
 }
 
 function extractYouTubeId(raw?: string | null): string | null {
@@ -51,19 +61,33 @@ export default function YouTubePlayer({
     [directVideoUrl, lesson.file_id]
   );
 
+  // Xác định origin an toàn trên client để tránh hydration mismatch và không gửi IP loopback cho YouTube
+  const [embedOrigin, setEmbedOrigin] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const { hostname, protocol, port, pathname, search, hash, origin } = window.location;
+    if (isLoopbackIpHostname(hostname)) {
+      const target = `${protocol}//localhost${port ? `:${port}` : ""}${pathname}${search}${hash}`;
+      window.location.replace(target);
+      return;
+    }
+    setEmbedOrigin(origin && !isRawIpHostname(hostname) ? origin : null);
+  }, []);
+
   const youtubeEmbedSrc = useMemo(() => {
-    if (!youtubeVideoId) return null;
+    if (!youtubeVideoId || embedOrigin === undefined) return null;
     const params = new URLSearchParams({
       enablejsapi: "1",
       playsinline: "1",
       rel: "0",
       modestbranding: "1",
     });
-    if (typeof window !== "undefined" && window.location?.origin) {
-      params.set("origin", window.location.origin);
+    if (embedOrigin) {
+      params.set("origin", embedOrigin);
     }
     return `https://www.youtube.com/embed/${youtubeVideoId}?${params.toString()}`;
-  }, [youtubeVideoId]);
+  }, [youtubeVideoId, embedOrigin]);
 
   const onReadyRef = useRef(onPlayerReady);
   const onStateChangeRef = useRef(onPlayerStateChange);
@@ -240,6 +264,10 @@ export default function YouTubePlayer({
         className="h-[70vh] w-full border-0 bg-black"
       />
     );
+  }
+
+  if (youtubeVideoId && embedOrigin === undefined) {
+    return <div className="h-[70vh] w-full bg-black" aria-busy="true" />;
   }
 
   return (
