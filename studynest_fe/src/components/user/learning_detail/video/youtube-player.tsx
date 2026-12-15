@@ -17,16 +17,6 @@ interface YouTubePlayerProps {
   onVideoLoaded: () => void;
 }
 
-function isLoopbackIpHostname(hostname: string): boolean {
-  const clean = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return clean === "127.0.0.1" || clean === "::1";
-}
-
-function isRawIpHostname(hostname: string): boolean {
-  const clean = hostname.replace(/^\[|\]$/g, "");
-  return /^(\d{1,3}\.){3}\d{1,3}$/.test(clean) || clean.includes(":");
-}
-
 function extractYouTubeId(raw?: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -61,33 +51,40 @@ export default function YouTubePlayer({
     [directVideoUrl, lesson.file_id]
   );
 
-  // Xác định origin an toàn trên client để tránh hydration mismatch và không gửi IP loopback cho YouTube
-  const [embedOrigin, setEmbedOrigin] = useState<string | null | undefined>(undefined);
+  // Xác định origin & widget_referrer trên client để tránh hydration mismatch giữa SSR và Client,
+  // hỗ trợ phát trực tiếp trên cả 127.0.0.1 và localhost mà không cần redirect.
+  const [clientMeta, setClientMeta] = useState<{ origin: string; href: string } | null>(null);
+  const [useNoCookieHost, setUseNoCookieHost] = useState(false);
+
+  useEffect(() => {
+    setUseNoCookieHost(false);
+  }, [youtubeVideoId]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const { hostname, protocol, port, pathname, search, hash, origin } = window.location;
-    if (isLoopbackIpHostname(hostname)) {
-      const target = `${protocol}//localhost${port ? `:${port}` : ""}${pathname}${search}${hash}`;
-      window.location.replace(target);
-      return;
-    }
-    setEmbedOrigin(origin && !isRawIpHostname(hostname) ? origin : null);
+    setClientMeta({
+      origin: window.location.origin,
+      href: window.location.href,
+    });
   }, []);
 
   const youtubeEmbedSrc = useMemo(() => {
-    if (!youtubeVideoId || embedOrigin === undefined) return null;
+    if (!youtubeVideoId || !clientMeta) return null;
     const params = new URLSearchParams({
       enablejsapi: "1",
       playsinline: "1",
       rel: "0",
       modestbranding: "1",
     });
-    if (embedOrigin) {
-      params.set("origin", embedOrigin);
+    if (clientMeta.origin) {
+      params.set("origin", clientMeta.origin);
     }
-    return `https://www.youtube.com/embed/${youtubeVideoId}?${params.toString()}`;
-  }, [youtubeVideoId, embedOrigin]);
+    if (clientMeta.href) {
+      params.set("widget_referrer", clientMeta.href);
+    }
+    const host = useNoCookieHost ? "https://www.youtube-nocookie.com" : "https://www.youtube.com";
+    return `${host}/embed/${youtubeVideoId}?${params.toString()}`;
+  }, [youtubeVideoId, clientMeta, useNoCookieHost]);
 
   const onReadyRef = useRef(onPlayerReady);
   const onStateChangeRef = useRef(onPlayerStateChange);
@@ -194,6 +191,12 @@ export default function YouTubePlayer({
             onStateChange: (event: any) => {
               if (!cancelled) onStateChangeRef.current(event);
             },
+            onError: (event: any) => {
+              // Nếu gặp lỗi cấu hình/nhúng trên youtube.com (153 / 150 / 101), tự thử fallback 1 lần sang youtube-nocookie.com
+              if (!cancelled && (event?.data === 153 || event?.data === 150 || event?.data === 101)) {
+                setUseNoCookieHost((prev) => (prev ? prev : true));
+              }
+            },
           },
         });
       } catch (error) {
@@ -266,7 +269,7 @@ export default function YouTubePlayer({
     );
   }
 
-  if (youtubeVideoId && embedOrigin === undefined) {
+  if (youtubeVideoId && !clientMeta) {
     return <div className="h-[70vh] w-full bg-black" aria-busy="true" />;
   }
 

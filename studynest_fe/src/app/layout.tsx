@@ -7,29 +7,19 @@ import { ToastProvider } from "@/components/shared/toast/toast-provider";
 import UserLoader from "@/components/shared/user-loader";
 import { isDpopMode } from "@/lib/auth/mode";
 import { QueryProvider } from "@/provider/QueryProvider";
+import type { Metadata } from "next";
 import Script from "next/script";
 import { Suspense } from "react";
 import { beVietnamPro, lora } from "./fonts";
 import "./globals.css";
 
+export const metadata: Metadata = {
+  referrer: "strict-origin-when-cross-origin",
+};
+
 const preHydrationCleanupScript = `
 (function () {
-  if (typeof window === "undefined") return;
-  try {
-    var host = window.location && window.location.hostname;
-    if (host === "127.0.0.1" || host === "::1" || host === "[::1]") {
-      var target =
-        window.location.protocol +
-        "//localhost" +
-        (window.location.port ? ":" + window.location.port : "") +
-        window.location.pathname +
-        window.location.search +
-        window.location.hash;
-      window.location.replace(target);
-      return;
-    }
-  } catch (e) {}
-  if (typeof MutationObserver === "undefined") return;
+  if (typeof window === "undefined" || typeof MutationObserver === "undefined") return;
   var ATTRS = ["bis_skin_checked", "bis_register"];
   function cleanNode(el) {
     if (!el || el.nodeType !== 1) return;
