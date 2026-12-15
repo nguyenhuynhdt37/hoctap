@@ -22,10 +22,9 @@ import QASection from "./qa";
 import Sidebar from "./Sidebar";
 import LearningTabs from "./tabs";
 import { LearningAgentProvider, useLearningAgent, useAgentAction, useAgentSnapshot } from "./agent/agent-context";
-import { stringArg, waitForState } from "./agent/action-registry";
 
 function LearningDetail(props: LearningDetailProps) {
-  const { courseData, openTutor = false, lessonId, sectionId, preferQuiz } = props;
+  const { courseData, openTutor = false, lessonId, sectionId, preferQuiz, sourceTime } = props;
 
   // SWR với axios trực tiếp
   const {
@@ -371,66 +370,24 @@ function LearningDetail(props: LearningDetailProps) {
   useEffect(() => {
     if (openTutor) window.dispatchEvent(new Event("maymay:open-assistant"));
   }, [openTutor]);
-  const screenState = useRef({ lessonId: initialActiveLesson?.id, activeTab, sidebarOpen });
-  screenState.current = { lessonId: initialActiveLesson?.id, activeTab, sidebarOpen };
   useAgentSnapshot("learning", () => ({
     course_id: courseData?.id, lesson_id: initialActiveLesson?.id, active_tab: activeTab,
     active_panel: sidebarOpen ? "sidebar" : "content",
   }));
   const notifyAgent = agent?.changed;
   useEffect(() => { notifyAgent?.(); }, [initialActiveLesson?.id, activeTab, sidebarOpen, notifyAgent]);
-  const navigateAgent = async (lessonId: string, signal: AbortSignal) => {
-    const target = curriculumData?.sections.flatMap(section => section.lessons).find(item => item.id === lessonId);
-    if (!target || target.is_locked) throw new Error("Bài học chưa được cấp quyền hoặc đang bị khóa.");
-    if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-    await setActiveLessonAndRefresh(lessonId);
-    await waitForState(() => screenState.current.lessonId === lessonId, signal);
-    return { lesson_id: lessonId, verified: true };
-  };
-  useAgentAction("learning.navigate_lesson", { execute: (args, signal) => navigateAgent(stringArg(args, "lesson_id"), signal), verify: result => Boolean((result as { verified?: boolean })?.verified) });
-  useAgentAction("learning.next_lesson", { execute: (args, signal) => {
-    if (typeof args.lesson_id === "string") return navigateAgent(args.lesson_id, signal);
-    if (!navigationData?.can_next || !navigationData.next_lesson_id) throw new Error("Chưa thể mở bài tiếp theo.");
-    return navigateAgent(navigationData.next_lesson_id, signal);
-  }, verify: result => Boolean((result as { verified?: boolean })?.verified) });
-  useAgentAction("learning.previous_lesson", { execute: (args, signal) => {
-    if (typeof args.lesson_id === "string") return navigateAgent(args.lesson_id, signal);
-    if (!navigationData?.can_prev || !navigationData.prev_lesson_id) throw new Error("Chưa thể mở bài trước.");
-    return navigateAgent(navigationData.prev_lesson_id, signal);
-  }, verify: result => Boolean((result as { verified?: boolean })?.verified) });
-  const setPanel = async (args: Record<string, unknown>, signal: AbortSignal, open: boolean) => {
-    const panel = stringArg(args, "panel");
-    if (!["sidebar", "chat", "notes", "editor"].includes(panel)) throw new Error("Bảng này không khả dụng.");
-    if (panel === "notes") {
-      if (["code", "quiz"].includes(initialActiveLesson?.lesson_type || "")) throw new Error("Ghi chú chưa khả dụng ở loại bài này.");
-      setActiveTab(open ? "notes" : "lesson"); await waitForState(() => screenState.current.activeTab === (open ? "notes" : "lesson"), signal);
-      return { panel, is_open: open, verified: true };
-    }
-    if (panel === "editor") {
-      if (!open || initialActiveLesson?.lesson_type !== "code") throw new Error("Editor chỉ khả dụng trong bài tập lập trình.");
-      await waitForState(() => Boolean(agent?.snapshot().editor?.active_file_id), signal);
-      return { panel, is_open: true, verified: true };
-    }
-    if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-    if (panel === "sidebar") {
-      setSidebarOpen(open);
-      await waitForState(() => screenState.current.sidebarOpen === open, signal);
-      return { panel, is_open: open, verified: true };
-    }
-    // Panel chat là Co-Pilot chung của toàn site, luôn do người dùng điều khiển.
-    if (open) window.dispatchEvent(new Event("maymay:open-assistant"));
-    return { panel, is_open: open, verified: true };
-  };
-  useAgentAction("ui.open_panel", { execute: (args, signal) => setPanel(args, signal, true), verify: result => Boolean((result as { verified?: boolean })?.verified) });
-  useAgentAction("ui.close_panel", { execute: (args, signal) => setPanel(args, signal, false), verify: result => Boolean((result as { verified?: boolean })?.verified) });
-  useAgentAction("ui.switch_tab", { execute: async (args, signal) => {
-    const tab = stringArg(args, "tab");
-    if (!["lesson", "tools", "notes", "overview"].includes(tab) || ["code", "quiz"].includes(initialActiveLesson?.lesson_type || "")) throw new Error("Tab này không khả dụng cho bài học hiện tại.");
-    if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-    setActiveTab(tab); await waitForState(() => screenState.current.activeTab === tab, signal);
-    return { active_tab: tab, verified: true };
-  }, verify: result => Boolean((result as { verified?: boolean })?.verified) });
   useAgentAction("ui.get_state", { execute: async () => agent?.snapshot(), verify: result => Boolean(result) });
+
+  useEffect(() => {
+    if (sourceTime === undefined || !lessonId || initialActiveLesson?.id !== lessonId) return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      const seek = Reflect.get(window, `seekVideo_${lessonId}`);
+      if (typeof seek === 'function' && seek(sourceTime) !== false) window.clearInterval(timer);
+      else if (++attempts >= 150) { window.clearInterval(timer); setLessonLinkFailed(true); }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [lessonId, initialActiveLesson?.id, sourceTime]);
 
   // Loading state
   if (isLoading) {

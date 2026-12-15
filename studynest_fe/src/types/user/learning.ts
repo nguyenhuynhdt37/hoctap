@@ -32,6 +32,7 @@ export interface LearningDetailProps {
   lessonId?: string;
   sectionId?: string;
   preferQuiz?: boolean;
+  sourceTime?: number;
 }
 
 // ========== Code Lesson Interfaces ==========

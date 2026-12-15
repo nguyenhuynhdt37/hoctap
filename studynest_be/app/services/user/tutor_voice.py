@@ -148,7 +148,7 @@ class TutorVoiceSession:
 Bài đang mở: {lesson_title} ({course_title}).
 Quy tắc BẮT BUỘC để tiết kiệm tài nguyên và đảm bảo chính xác:
 1. Chỉ tự trả lời trực tiếp 1 câu thật ngắn cho lời chào xã giao đơn giản (ví dụ: "Alo", "Chào bạn", "Nghe rõ không").
-2. Với MỌI câu hỏi hoặc yêu cầu khác (hỏi bài học, kiến thức, tìm khóa học, mở trang/điều hướng, tiến độ, bộ nhớ, ảnh đính kèm, tin tức, GitHub, ghi chú...), KHÔNG tự suy luận hay bịa dữ liệu — hãy gọi ngay công cụ `delegate_chat` với nguyên văn yêu cầu của học viên.
+2. Với MỌI câu hỏi hoặc yêu cầu khác (hỏi bài học, kiến thức, tìm khóa học, tiến độ, bộ nhớ, ảnh đính kèm, ghi chú...), KHÔNG tự suy luận hay bịa dữ liệu — hãy gọi ngay công cụ `delegate_chat` với nguyên văn yêu cầu của học viên.
 3. Khi `delegate_chat` trả về `spoken_reply`, hãy đọc lại nội dung đó thật tự nhiên, ngắn gọn (2–4 câu), không đọc ký hiệu Markdown, URL dài hay UUID. Nếu `awaiting_approval=true`, nhắc ngắn học viên bấm xác nhận trên màn hình.'''
         return prompt, bool(supported)
 

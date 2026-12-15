@@ -22,7 +22,6 @@ import QuizNavigation from "./quiz-navigation";
 import QuizResults from "./quiz-results";
 import { submitQuizAttempt, type VerifiedQuizAttempt } from "./submit-attempt";
 import { useLearningAgent, useAgentAction, useAgentSnapshot } from "../agent/agent-context";
-import { numberArg } from "../agent/action-registry";
 
 interface QuizLessonProps {
   lesson: ActiveLessonResponse;
@@ -148,29 +147,7 @@ export default function QuizLesson({
     }),
     verify: (result) => Boolean((result as { verified?: boolean })?.verified),
   });
-  useAgentAction("quiz.select_option", {
-    execute: async (args) => {
-      if (showResults || submitting || !currentQuestion) {
-        throw new Error("Câu hỏi hiện không ở trạng thái chọn đáp án.");
-      }
-      const optionIndex = numberArg(
-        { option_index: args.option_index ?? args.index },
-        "option_index",
-        0,
-        Math.max(0, currentQuestion.options.length - 1),
-      );
-      handleAnswerSelect(currentQuestion.id, optionIndex);
-      return {
-        question_id: currentQuestion.id,
-        selected_index: optionIndex,
-        selected_label: String.fromCharCode(65 + optionIndex),
-        selected_text: currentQuestion.options[optionIndex],
-        submitted: false,
-        verified: true,
-      };
-    },
-    verify: (result) => Boolean((result as { verified?: boolean })?.verified),
-  });
+
 
   const playSuccessSound = () => {
     try {

@@ -12,7 +12,7 @@ import ExerciseTabs from "./exercise-tabs";
 import InfoPanel, { type CodeInfoTab } from "./info-panel";
 import QASection from "../qa";
 import { useLearningAgent, useAgentAction, useAgentSnapshot } from "../agent/agent-context";
-import { applyEditorPatches, numberArg, stringArg } from "../agent/action-registry";
+import { stringArg } from "../agent/action-registry";
 
 const getMonacoLanguage = (languageName: string): string => {
   const mapping: Record<string, string> = {
@@ -80,7 +80,7 @@ export default function CodeLesson({
   const selection = useRef({ start: 0, end: 0 });
   const bufferRef = useRef(userFiles); bufferRef.current = userFiles;
   const savedRef = useRef(savedFileContents); savedRef.current = savedFileContents;
-  const undoRef = useRef<{ exerciseId: string; revision: number; patchId: string; before: Record<string, string>; after: Record<string, string> } | null>(null);
+
   const [saveError, setSaveError] = useState("");
   const runningRef = useRef(false);
   const exercises: CodeExercise[] = lesson?.codes || [];
@@ -525,37 +525,12 @@ export default function CodeLesson({
     if (range.start === range.end) throw new Error("Bạn chưa chọn đoạn code nào.");
     return { ...file, content: file.content.slice(range.start, range.end), selection: range };
   }, verify: result => typeof (result as { content?: unknown }).content === "string" });
-  useAgentAction("editor.select_file", { execute: async args => {
-    assertExercise(args); const fileId = stringArg(args, "file_id"); fileContent(fileId); setActiveFileId(fileId);
-    return { file_id: fileId, verified: true };
-  }, verify: result => Boolean((result as { verified?: boolean }).verified) });
-  const checkPatch = (args: Record<string, unknown>) => {
-    assertExercise(args);
-    const base = numberArg({ base_revision: args.base_revision ?? args.expected_revision }, "base_revision", 0, Number.MAX_SAFE_INTEGER);
-    if (base !== editorRevision.current) throw new Error("Code đã thay đổi sau khi Mây Mây đọc. Hãy tạo lại bản sửa.");
-    const before = Object.fromEntries(currentUserFiles.map(file => [file.id, bufferRef.current[currentExercise.id]?.[file.id] ?? file.content]));
-    return { before, after: applyEditorPatches(before, args.patches), base };
-  };
-  useAgentAction("editor.propose_patch", { execute: async args => { checkPatch(args); return { ...args, preview: (args.patches as Array<Record<string, unknown>>).map(patch => ({ ...patch, filename: currentUserFiles.find(file => file.id === patch.file_id)?.filename || patch.file_id })), verified: true }; }, verify: result => Boolean((result as { verified?: boolean }).verified) });
-  useAgentAction("editor.apply_patch", { mutation: true, execute: async (args, signal) => {
-    const { before, after } = checkPatch(args);
-    const patchId = safeUUID();
-    if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-    bufferRef.current = { ...bufferRef.current, [currentExercise.id]: after }; setUserFiles(bufferRef.current);
-    editorRevision.current += 1; undoRef.current = { exerciseId: currentExercise.id, before, after, patchId, revision: editorRevision.current };
-    setExercisePassStatus(previous => ({ ...previous, [currentExercise.id]: false })); setTestResult(null); agent?.changed();
-    return { ...editorState(), patch_id: patchId, applied: true, saved: false, verified: true };
-  }, verify: result => Boolean((result as { applied?: boolean }).applied) });
-  useAgentAction("editor.undo_patch", { mutation: true, execute: async (args, signal) => {
-    assertExercise(args); const undo = undoRef.current;
-    if (!undo || args.patch_id !== undo.patchId || undo.exerciseId !== currentExercise.id || undo.revision !== editorRevision.current || (args.base_revision !== undefined && args.base_revision !== editorRevision.current)) throw new Error("Code đã được sửa tiếp nên chưa thể hoàn tác tự động.");
-    for (const [id, content] of Object.entries(undo.after)) if ((bufferRef.current[currentExercise.id]?.[id] ?? currentUserFiles.find(file => file.id === id)?.content) !== content) throw new Error("Code đã thay đổi.");
-    if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-    bufferRef.current = { ...bufferRef.current, [currentExercise.id]: undo.before }; setUserFiles(bufferRef.current);
-    editorRevision.current += 1; undoRef.current = null; setTestResult(null); agent?.changed();
-    return { ...editorState(), undone: true, saved: false, verified: true };
-  }, verify: result => Boolean((result as { undone?: boolean }).undone) });
-  useAgentAction("code.run_sample_tests", { timeout: 120000, execute: async (args, signal) => { assertExercise(args); return runCodeTests(true, signal); }, verify: result => Boolean((result as { attempt_id?: string }).attempt_id) });
+
+
+
+
+
+
 
   useEffect(() => {
     if (!qaOpen) return;

@@ -1,7 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useState } from "react";
-import VoiceDialog, { type VoiceDialogProps } from "../learning_detail/chat/voice/voice-dialog";
+import dynamic from "next/dynamic";
+import type { VoiceDialogProps } from "../learning_detail/chat/voice/voice-dialog";
+const VoiceDialog = dynamic(() => import("../learning_detail/chat/voice/voice-dialog"), {ssr: false});
 import { useRouter } from "next/navigation";
 import api from "@/lib/utils/fetcher/client/axios";
 import toast from "react-hot-toast";

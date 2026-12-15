@@ -40,6 +40,11 @@ class VoiceProtocolTests(unittest.TestCase):
 
 
 class VoiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        provider = patch.object(settings, 'DASHSCOPE_API_KEY', 'test-key')
+        provider.start()
+        self.addCleanup(provider.stop)
+
     def ws(self, origin='http://localhost:3000'):
         # Mimic Starlette's cached Headers retaining the original list.
         from starlette.datastructures import Headers
@@ -151,7 +156,7 @@ class VoiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         ws = self.ws()
         ws.query_params = {'agent_session_id': str(uuid4())}
         with patch.object(settings, 'TUTOR_VOICE_ENABLED', True), \
-             patch.object(settings, 'XAI_API_KEY', 'test-key'), \
+             patch.object(settings, 'DASHSCOPE_API_KEY', 'test-key'), \
              patch.object(settings, 'AGENT_ENABLED', True), \
              patch.object(settings, 'AGENT_MAX_RUN_COST_USD', 0.01), \
              patch(MODULE + 'AuthorizationService.get_require_role_ws', AsyncMock(return_value=self.user())), \

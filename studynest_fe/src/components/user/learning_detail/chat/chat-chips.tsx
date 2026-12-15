@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { TutorScope, MessageSource } from "@/types/user/tutor-chat";
+import { MessageSource } from "@/types/user/tutor-chat";
 import {
   CirclePlay,
   FileText,
@@ -16,45 +16,6 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
-
-// ========== SCOPE SELECTOR ==========
-
-const SCOPE_OPTIONS: { value: TutorScope; label: string }[] = [
-  { value: "lesson", label: "Bài này" },
-  { value: "section", label: "Chương này" },
-  { value: "course", label: "Toàn khóa" },
-];
-
-interface ScopeSelectorProps {
-  scope: TutorScope;
-  onScopeChange: (scope: TutorScope) => void;
-  disabled?: boolean;
-}
-
-export const ScopeSelector = memo(function ScopeSelector({
-  scope,
-  onScopeChange,
-  disabled,
-}: ScopeSelectorProps) {
-  return (
-    <div className="inline-flex items-center gap-1 p-1 bg-background border border-border rounded-xl">
-      {SCOPE_OPTIONS.map((option) => (
-        <button
-          key={option.value}
-          onClick={() => onScopeChange(option.value)}
-          disabled={disabled}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all ${
-            scope === option.value
-              ? "bg-surface text-primary shadow-xs"
-              : "text-muted-foreground hover:text-foreground"
-          } ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-});
 
 // ========== SOURCE LIST ==========
 
@@ -139,7 +100,7 @@ export const SourceList = memo(function SourceList({
                 {/* Code preview */}
                 {source.source_type === "code" && source.code_content && (
                   <div className="mb-3">
-                    <pre className="text-[11px] bg-gray-900 text-gray-100 p-2.5 rounded-lg overflow-x-auto max-h-24">
+                    <pre className="text-[11px] bg-background text-foreground p-2.5 rounded-lg overflow-x-auto max-h-24">
                       <code>
                         {source.code_content.slice(0, 200)}
                         {source.code_content.length > 200 ? "..." : ""}

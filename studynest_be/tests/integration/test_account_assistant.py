@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import delete, select
 from tests.integration.test_learning_agent_security import domain
 from app.agent.memory import MemoryConsentInput, MemoryProposal, MemoryService
-from app.agent.sql_sandbox import account_query
-from app.agent.tools import AccountSQL
+from app.agent.account_data import account_overview
+from app.agent.tools import Empty
 from app.db.models.database import Courses, CourseEnrollments, LessonProgress, TutorChatMessages, TutorChatThreads, User
 from app.db.models.learning_memory import LearningMemoryItem
 from app.services.user.tutor_chat import TutorChatService
@@ -48,14 +48,15 @@ async def test_lifetime_memory_and_history_survive_source_deletion(domain):
     assert await d.db.get(TutorChatThreads, thread_id) is None
 
 
-async def test_sql_snapshot_only_contains_the_current_users_rows(domain):
+async def test_fixed_overview_only_contains_the_current_users_rows(domain):
     d = domain
     d.db.add_all([
         LessonProgress(user_id=d.learner.id, course_id=d.course.id, lesson_id=d.lesson.id, is_completed=False),
         LessonProgress(user_id=d.outsider.id, course_id=d.course.id, lesson_id=d.lesson.id, is_completed=True),
     ])
     await d.db.flush()
-    result = await account_query(SimpleNamespace(db=d.db, user=d.learner), AccountSQL(sql='SELECT count(*), sum(completed) FROM my_progress'))
-    assert result['rows'] == [[1, 0]]
-    result = await account_query(SimpleNamespace(db=d.db, user=d.outsider), AccountSQL(sql='SELECT count(*) FROM my_progress'))
-    assert result['rows'] == [[0]]
+    result = await account_overview(SimpleNamespace(db=d.db, user=d.learner), Empty())
+    assert len(result['recent_progress']) == 1 and not result['recent_progress'][0]['completed']
+    assert result['course_count'] == 1
+    result = await account_overview(SimpleNamespace(db=d.db, user=d.outsider), Empty())
+    assert result['recent_progress'] == [] and result['course_count'] == 0

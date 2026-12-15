@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from app.agent.context_window import occupancy, model_window, CACHE
-from app.agent.runtime import build_prompt
+from app.agent.answering import focused_context, build_answer_prompt
 from app.core.settings import settings
 
 
@@ -23,16 +23,17 @@ def test_unknown_model_limit_never_guesses_a_compression_threshold():
     assert usage['estimated']
 
 
-def test_normal_prompt_keeps_full_history_and_tool_results_without_excerpts():
+def test_answer_prompt_bounds_history_without_mutating_saved_turns():
     recent=[{'id':str(i),'role':'user','content':str(i)+'x'*5000} for i in range(80)]
-    outputs=[{'name':'fixture','result':{'content':str(i)+'y'*9000}} for i in range(10)]
-    context={'conversation':{'checkpoint':{'notes':[]},'uncompacted':recent[:70],'recent':recent[70:]}}
-    prompt=build_prompt('Câu hiện tại',context,outputs)
-    data=json.loads(prompt[prompt.index('{"user_request":'):])
-    assert data['context']['conversation']==context['conversation']
-    assert data['tool_results']==outputs
-    assert not data['context']['context_policy']['compacted']
-    assert len(prompt)>24000
+    context={'conversation':{'summary':'Earlier topic', 'uncompacted':recent[:70],'recent':recent[70:]}}
+    before=json.dumps(context)
+    prompt=build_answer_prompt('Câu hiện tại', focused_context(context), [], 'general')
+    data=json.loads(prompt[prompt.index('{"question":'):])
+    assert data['question']=='Câu hiện tại'
+    assert len(data['context']['conversation']['recent']) <= 6
+    assert data['context']['conversation']['truncated']
+    assert len(prompt)<18000
+    assert json.dumps(context)==before
 
 
 @pytest.mark.asyncio

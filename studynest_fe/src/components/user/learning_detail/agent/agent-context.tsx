@@ -2,15 +2,13 @@
 
 import { safeUUID } from "@/lib/utils/uuid";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import api, { authedFetch } from '@/lib/utils/fetcher/client/axios';
-import { activityEvent } from './activity';
 import type { UploadedImage, MessageResponse } from '@/types/user/tutor-chat';
-import { ActionRegistry, waitForState } from './action-registry';
-import { emitTelekinesis, registerBrowserWorkspace } from './browser-workspace';
+import { ActionRegistry } from './action-registry';
 import { consumeAgentEvents } from './agent-client';
-import { TelekinesisOverlay } from './telekinesis-overlay';
-import type { ActionRequest, AgentApproval, AgentEvent, PermissionMode, ScreenActionResult, ScreenContextSnapshot, XRayTarget } from './contracts';
+import { admitRun } from '../../assistant/run-admission';
+import type { ActionRequest, AgentEvent, ScreenContextSnapshot } from './contracts';
 
 export class AgentUnavailableError extends Error {}
 export type SnapshotReader = () => Partial<ScreenContextSnapshot>;
@@ -22,26 +20,10 @@ interface AgentContextValue {
   snapshot: () => ScreenContextSnapshot;
   send: (message: string, threadId: string | undefined, onDelta: (text: string) => void, onActivity?: (event: AgentEvent) => void, images?: UploadedImage[]) => Promise<MessageResponse>;
   stop: () => Promise<void>;
-  approve: (approved: boolean) => Promise<void>;
-  approval: AgentApproval | null;
   status: string;
   busy: boolean;
-  plan: string[];
-  completedActions: number;
-  lastScreenAction: ScreenActionResult | null;
-  contextSources: string[];
   sessionId?: string;
-  permissionMode: PermissionMode;
-  setPermissionMode: React.Dispatch<React.SetStateAction<PermissionMode>>;
-  cyclePermissionMode: () => void;
-  detailedTranscript: boolean;
-  setDetailedTranscript: React.Dispatch<React.SetStateAction<boolean>>;
-  xrayActive: boolean;
-  setXrayActive: React.Dispatch<React.SetStateAction<boolean>>;
-  pinnedTarget: XRayTarget | null;
-  setPinnedTarget: React.Dispatch<React.SetStateAction<XRayTarget | null>>;
-  promptHistory: string[];
-  recordPrompt: (prompt: string) => void;
+  currentLessonId?: string;
   prepareSession: () => Promise<string>;
   handleEvent: (event: AgentEvent, signal?: AbortSignal) => Promise<void>;
 }
@@ -50,48 +32,15 @@ export function useLearningAgent() { return useContext(Context); }
 
 export function LearningAgentProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
-  const routerRef = useRef(router);
-  routerRef.current = router;
   const pageId = useRef('');
   const revision = useRef(0);
   const knownLesson = useRef<string | undefined>(undefined);
   const readers = useRef(new Map<string, SnapshotReader>());
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const [plan, setPlan] = useState<string[]>([]);
-  const [completedActions, setCompletedActions] = useState(0);
-  const [lastScreenAction, setLastScreenAction] = useState<ScreenActionResult | null>(null);
-  const [contextSources, setContextSources] = useState<string[]>([]);
+  const [currentLessonId, setCurrentLessonId] = useState<string>();
   const seenEvents = useRef(new Set<string>());
-  const [approval, setApproval] = useState<AgentApproval | null>(null);
   const [sessionId, setSessionId] = useState<string>();
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('autoPilot');
-  const [detailedTranscript, setDetailedTranscript] = useState(false);
-  const [xrayActive, setXrayActive] = useState(false);
-  const [pinnedTarget, setPinnedTarget] = useState<XRayTarget | null>(null);
-  const [promptHistory, setPromptHistory] = useState<string[]>([]);
-  const recordPrompt = useCallback((text: string) => {
-    const clean = text.trim();
-    if (!clean) return;
-    setPromptHistory(prev => [clean, ...prev.filter(item => item !== clean)].slice(0, 30));
-  }, []);
-  const cyclePermissionMode = useCallback(() => {
-    setPermissionMode(current => (current === 'autoPilot' ? 'default' : current === 'default' ? 'plan' : 'autoPilot'));
-  }, []);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.shiftKey && event.key === 'Tab') {
-        event.preventDefault();
-        cyclePermissionMode();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
-        event.preventDefault();
-        setDetailedTranscript(value => !value);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cyclePermissionMode]);
   const session = useRef<string | undefined>(undefined);
   const sessionPromise = useRef<Promise<string> | null>(null);
   const run = useRef<string | undefined>(undefined);
@@ -109,7 +58,6 @@ export function LearningAgentProvider({ children }: { children: React.ReactNode 
   const registryRef = useRef<ActionRegistry | null>(null);
   if (!registryRef.current) registryRef.current = new ActionRegistry(snapshot);
   const registry = registryRef.current;
-  useEffect(() => registerBrowserWorkspace(registry, (path: string) => routerRef.current.push(path)), [registry]);
   const flushContext = useCallback(() => {
     if (syncTimer.current) { clearTimeout(syncTimer.current); syncTimer.current = null; }
     if (!session.current) return Promise.resolve();
@@ -126,10 +74,11 @@ export function LearningAgentProvider({ children }: { children: React.ReactNode 
   const changed = useCallback(() => {
     revision.current += 1;
     const lesson = snapshot().lesson_id;
-    if (knownLesson.current && knownLesson.current !== lesson && run.current && !registry.isNavigating()) {
+    setCurrentLessonId(lesson);
+    if (knownLesson.current && knownLesson.current !== lesson && run.current) {
       const activeRun = run.current; registry.cancel(); controller.current?.abort();
       void api.post(`/agent/runs/${activeRun}/cancel`, {}).catch(() => undefined);
-      setApproval(null); setStatus('Đã dừng yêu cầu vì bạn chuyển bài học.');
+      setBusy(false); setStatus('Đã dừng câu hỏi vì bạn chuyển bài học.');
     }
     knownLesson.current = lesson;
     if (session.current) {
@@ -150,7 +99,7 @@ export function LearningAgentProvider({ children }: { children: React.ReactNode 
         page_instance_id: screen.page_instance_id, route: screen.route, course_id: screen.course_id,
         lesson_id: screen.lesson_id, capabilities: registry.capabilities(),
       }).catch(error => {
-        if ([404, 503].includes(error?.response?.status)) throw new AgentUnavailableError('Agent chưa được bật; tiếp tục dùng trợ giảng hiện có.');
+        if ([404, 503].includes(error?.response?.status)) throw new AgentUnavailableError('Trợ lý hiện chưa sẵn sàng. Bạn có thể thử lại sau.');
         throw error;
       });
       session.current = response.data.id; setSessionId(response.data.id); return response.data.id;
@@ -169,43 +118,18 @@ export function LearningAgentProvider({ children }: { children: React.ReactNode 
     seenEvents.current.add(key);
     if (seenEvents.current.size > 512) seenEvents.current.delete(seenEvents.current.values().next().value!);
     const payload = event.payload;
-    if (event.type === 'run.started') { run.current = event.run_id; setBusy(true); setPlan([]); setCompletedActions(0); setLastScreenAction(null); setContextSources([]); }
-    if (event.type === 'context.resolved') {
-      const sources = Array.isArray(payload.sources) ? payload.sources.filter((item): item is string => typeof item === 'string') : [];
-      setContextSources(sources);
-    }
-    if (event.type === 'context.compacting') setStatus('Đang nén ngữ nghĩa thành checkpoint hội thoại…');
-    if (event.type === 'context.compaction_deferred') setStatus('Lịch sử cũ đang chờ nén nền; bản gốc vẫn được giữ.');
-    if (event.type === 'context.compacted') setStatus(payload.method === 'semantic_checkpoint' ? 'Đã cập nhật checkpoint, đang tiếp tục…' : 'Đã tối ưu dữ liệu gửi model…');
-    if (event.type === 'plan.created' || event.type === 'plan.updated') { setStatus('Đã lập các bước thực hiện.'); if (Array.isArray(payload.steps)) setPlan(payload.steps.filter((step): step is string => typeof step === 'string').map(step => step.slice(0, 300))); }
-    if (event.type === 'tool.started') setStatus('Đang thực hiện yêu cầu của bạn…');
-    if (event.type === 'tool.awaiting_approval') { setApproval(payload as unknown as AgentApproval); setStatus('Đang chờ bạn xác nhận bản sửa.'); }
+    if (event.type === 'run.started') { run.current = event.run_id; setBusy(true); setStatus('Đang chuẩn bị trả lời…'); }
+    if (event.type === 'tool.started') setStatus('Đang tìm thông tin liên quan…');
+    if (event.type === 'message.delta') setStatus('Đang trả lời…');
     if (event.type === 'ui.action_requested') {
       const request = payload as unknown as ActionRequest;
-      if (request.name.startsWith('video.')) {
-        emitTelekinesis({ kind: 'video', label: request.name === 'video.seek' ? `Tua video tới ${request.arguments?.seconds ?? ''}s` : request.name === 'video.play' ? 'Phát video bài giảng' : request.name === 'video.pause' ? 'Tạm dừng video' : 'Điều chỉnh tốc độ video' });
-      } else if (request.name.startsWith('ui.')) {
-        emitTelekinesis({ kind: 'tab', label: `Điều khiển giao diện: ${String(request.arguments?.tab || request.arguments?.panel || request.name)}` });
-      } else if (request.name.startsWith('quiz.')) {
-        emitTelekinesis({ kind: 'quiz', label: request.name === 'quiz.select_option' ? `Chọn phương án ${Number(request.arguments?.option_index ?? 0) + 1}` : 'Đọc câu hỏi trắc nghiệm' });
-      } else if (request.name.startsWith('editor.') || request.name.startsWith('code.')) {
-        emitTelekinesis({ kind: 'editor', label: `Thao tác Code Editor (${request.name.replace(/^(?:editor|code)\./, '')})` });
-      }
       const receipt = await registry.dispatch(request, signal);
       if (syncTimer.current) await flushContext(); else await contextSync.current.catch(() => undefined);
       await api.post(`/agent/runs/${event.run_id}/actions/${request.action_id}/receipt`, receipt, { signal });
-      setLastScreenAction({ name: request.name, arguments: request.arguments || {}, verified: receipt.verified, error: receipt.error });
-      setStatus(receipt.verified ? 'Đã xác minh thao tác.' : receipt.error || 'Chưa thực hiện được thao tác.');
-    }
-    if (event.type === 'tool.completed') {
-      setApproval(null); setCompletedActions(count => count + 1);
-      if (payload.name === 'learning.complete_lesson') {
-        window.dispatchEvent(new CustomEvent('maymay:lesson-completed'));
-      }
     }
     if (event.type === 'memory.proposed' || event.type === 'memory.saved') window.dispatchEvent(new CustomEvent('maymay:memory-proposed'));
     if (['run.completed', 'run.partially_completed', 'run.cancelled', 'run.failed', 'run.expired'].includes(event.type)) {
-      setBusy(false); setApproval(null);
+      setBusy(false);
       if (run.current === event.run_id) run.current = undefined;
       setStatus(event.type === 'run.completed' ? 'Đã trả lời.' : event.type === 'run.partially_completed' ? 'Đã hoàn tất một phần.' : event.type === 'run.cancelled' ? 'Đã dừng yêu cầu.' : 'Mây Mây chưa hoàn tất yêu cầu.');
     }
@@ -214,7 +138,7 @@ export function LearningAgentProvider({ children }: { children: React.ReactNode 
     registry.cancel();
     const id = run.current;
     if (id) await api.post(`/agent/runs/${id}/cancel`, {}).catch(() => undefined);
-    controller.current?.abort(); setApproval(null); setBusy(false); setStatus('Đã dừng. Những thao tác đã hoàn tất được giữ lại.');
+    controller.current?.abort(); setBusy(false); setStatus('Đã dừng trả lời.');
   }, [registry]);
   useEffect(() => () => {
     registry.cancel(); controller.current?.abort();
@@ -223,30 +147,21 @@ export function LearningAgentProvider({ children }: { children: React.ReactNode 
   }, [registry]);
   const send = useCallback(async (message: string, threadId: string | undefined, onDelta: (text: string) => void, onActivity?: (event: AgentEvent) => void, images?: UploadedImage[]) => {
     if (run.current) throw new Error('Mây Mây đang xử lý một yêu cầu khác.');
-    setBusy(true); setStatus('Đang đọc ngữ cảnh bài học…'); setApproval(null); setLastScreenAction(null); setContextSources([]);
+    setBusy(true); setStatus('Đang chuẩn bị trả lời…');
     const abort = new AbortController(); controller.current = abort;
     let final: MessageResponse | undefined;
     let content = '';
     const activity: AgentEvent[] = [];
     try {
-      if (/(?:pause|play|tua|phát video|dừng video|tốc độ video)/i.test(message) && registry.capabilities().includes('video.get_state')) {
-        setStatus('Đang đợi trình phát video sẵn sàng…');
-        await waitForState(() => Boolean(snapshot().video), abort.signal, 12000);
-        // Let player onReady effects commit their context revision before taking
-        // the request snapshot. Playback time itself never changes this revision.
-        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      }
       const id = await prepareSession();
-      const outgoingMessage =
-        permissionMode === 'plan'
-          ? `[Chế độ Plan - Chỉ đọc & Lập kế hoạch, không sửa dữ liệu]: ${message}`
-          : message;
-      const response = await api.post<{ id: string }>('/agent/runs', { session_id: id, thread_id: threadId, message: outgoingMessage, images: images?.map(({url,file_size,mime_type,ocr_text})=>({url,file_size,mime_type,ocr_text})), idempotency_key: safeUUID() }, { signal: abort.signal });
+      const response = {data: await admitRun(async () => {
+        const admitted = await api.post<{ id: string }>('/agent/runs', { session_id: id, thread_id: threadId, message, images: images?.map(({url,file_size,mime_type,ocr_text})=>({url,file_size,mime_type,ocr_text})), idempotency_key: safeUUID() });
+        return admitted.data;
+      }, runId => api.post(`/agent/runs/${runId}/cancel`, {}), abort.signal)};
       run.current = response.data.id;
       await consumeAgentEvents(response.data.id, async event => {
         const payload = event.payload;
-        const entry = activityEvent(event);
-        if (entry) { activity.push(entry); onActivity?.(entry); }
+        onActivity?.(event);
         if (event.type === 'message.delta' && typeof payload.delta === 'string') { content += payload.delta; onDelta(payload.delta); }
         await handleEvent(event, abort.signal);
         if (event.type === 'run.completed' || event.type === 'run.partially_completed') {
@@ -274,38 +189,10 @@ export function LearningAgentProvider({ children }: { children: React.ReactNode 
         setStatus('Đã dừng yêu cầu chưa hoàn tất. Hãy kiểm tra lịch sử và trạng thái bài học.');
       }
       throw error;
-    } finally { run.current = undefined; controller.current = null; setBusy(false); setApproval(null); }
-  }, [prepareSession, handleEvent, registry, snapshot, permissionMode]);
-  const approve = useCallback(async (approved: boolean) => {
-    if (!approval || !run.current) return;
-    const screen = snapshot();
-    await api.post(`/agent/runs/${run.current}/approvals/${approval.approval_id}`, {
-      decision: approved ? 'approved' : 'rejected', page_instance_id: screen.page_instance_id, context_revision: screen.revision,
-    });
-    setApproval(null); setStatus(approved ? 'Đã xác nhận. Đang kiểm tra phiên bản code…' : 'Đã từ chối bản sửa.');
-  }, [approval, snapshot]);
-  return (
-    <Context.Provider value={{ registry, registerSnapshot, changed, snapshot, send, stop, approve, approval, status, busy, plan, completedActions, lastScreenAction, contextSources, sessionId, permissionMode, setPermissionMode, cyclePermissionMode, detailedTranscript, setDetailedTranscript, xrayActive, setXrayActive, pinnedTarget, setPinnedTarget, promptHistory, recordPrompt, prepareSession, handleEvent }}>
-      {children}
-      <TelekinesisOverlay
-        busy={busy}
-        status={status}
-        permissionMode={permissionMode}
-        xrayActive={xrayActive}
-        onToggleXray={() => setXrayActive(v => !v)}
-        onPickXrayTarget={target => {
-          setPinnedTarget(target);
-          setXrayActive(false);
-          window.dispatchEvent(new CustomEvent('maymay:open-assistant', { detail: { target } }));
-        }}
-        onQuickPrompt={prompt => {
-          window.dispatchEvent(new CustomEvent('maymay:quick-prompt', { detail: { prompt } }));
-        }}
-        onCycleMode={cyclePermissionMode}
-        onStop={() => void stop()}
-      />
-    </Context.Provider>
-  );
+    } finally { run.current = undefined; controller.current = null; setBusy(false); }
+  }, [prepareSession, handleEvent, registry, snapshot]);
+  return <Context.Provider value={{ registry, registerSnapshot, changed, snapshot, send, stop,
+    status, busy, sessionId, currentLessonId, prepareSession, handleEvent }}>{children}</Context.Provider>;
 }
 
 /** Handlers read current refs so registration never captures an obsolete editor buffer. */

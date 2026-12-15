@@ -9,8 +9,8 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.agent.contracts import ActionReceipt, ApprovalDecision, ModelDecision, RunState, ScreenSnapshot, check_transition
-from app.agent.runtime import AgentService, bounded_json, build_prompt, digest
-from app.agent.tools import REGISTRY, Patch, Search, available
+from app.agent.runtime import AgentService, bounded_json, digest
+from app.agent.tools import REGISTRY, Search, available
 
 
 def snapshot(**kw):
@@ -54,24 +54,17 @@ def test_state_machine_requires_approval_and_verification_transitions():
 def test_known_registry_cannot_expose_financial_or_arbitrary_browser_tools():
     assert all(not any(word in name for word in ['checkout','wallet','refund','shell','eval','selector']) for name in REGISTRY)
     tools=available(SimpleNamespace(capabilities=['video.seek','checkout','editor.apply_patch'],lesson_id=uuid4()))
-    assert 'video.seek' in tools and 'editor.apply_patch' in tools
+    assert 'video.seek' not in tools and 'editor.apply_patch' not in tools
     assert 'editor.read_file' not in tools
     assert 'checkout' not in tools
     assert all(name.startswith(('catalog.','memory.','data.','mcp.','tools.','api.')) for name in available(SimpleNamespace(capabilities=['video.seek'],lesson_id=None)))
 
 
-def test_write_tools_require_approval_and_are_not_automatically_retried():
-    for name in ['editor.apply_patch','editor.undo_patch']:
-        assert REGISTRY[name].requires_approval
-        assert not REGISTRY[name].idempotent
-        assert REGISTRY[name].risk=='write'
 
 
 def test_patch_and_tool_args_reject_extra_authority_fields():
     with pytest.raises(ValidationError):
         Search(query='a',user_id=str(uuid4()))
-    with pytest.raises(ValidationError):
-        Patch(exercise_id=uuid4(),base_revision=0,patches=[{'file_id':'a','start':3,'end':2,'expected_text':'','replacement':'a'}])
     with pytest.raises(ValidationError):
         ModelDecision.model_validate({'tool_calls':[{'name':'video.seek','arguments':{},'admin':True}]})
 
@@ -143,33 +136,6 @@ async def test_approval_context_must_match_original_and_current_revision():
 
 
 
-@pytest.mark.asyncio
-async def test_hannes_lite_turn_engine_gate_and_reread_deduplication():
-    from app.agent.turn_engine import TurnToolRuntime, UNCHANGED_NOTICE
-    runtime = TurnToolRuntime(max_shared=2)
-    r1 = await runtime.gate.acquire(exclusive=False)
-    r2 = await runtime.gate.acquire(exclusive=False)
-    r1()
-    r2()
-    ex = await runtime.gate.acquire(exclusive=True)
-    ex()
-
-    first, is_new_1 = runtime.record_outcome(
-        'learning.get_current_lesson', {}, 'read', {'title': 'Bài 1', 'verified': True}, revision=3
-    )
-    assert is_new_1 is True and not first.get('unchanged')
-
-    second, is_new_2 = runtime.record_outcome(
-        'learning.get_current_lesson', {}, 'read', {'title': 'Bài 1', 'verified': True}, revision=3
-    )
-    assert is_new_2 is False and second.get('unchanged') is True and second['notice'] == UNCHANGED_NOTICE
-
-    # A navigation action invalidates cached read fingerprints
-    runtime.record_outcome('ui.switch_tab', {'tab': 'notes'}, 'navigation', {'active_tab': 'notes', 'verified': True}, revision=3)
-    third, is_new_3 = runtime.record_outcome(
-        'learning.get_current_lesson', {}, 'read', {'title': 'Bài 1', 'verified': True}, revision=3
-    )
-    assert is_new_3 is True and not third.get('unchanged')
 
 
 @pytest.mark.asyncio
