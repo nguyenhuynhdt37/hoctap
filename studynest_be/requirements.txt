@@ -81,8 +81,6 @@ beautifulsoup4>=4.12,<5
 google-genai>=3.0,<4
 
 # Bundled read-only MCP tools: public web search and GitHub review.
-mcp>=1.26,<2
-ddgs>=9,<10
 
 # Encrypt account-linked GitHub OAuth tokens at rest.
 cryptography

@@ -19,7 +19,7 @@ DELEGATE_CHAT_TOOL: dict = {
     "name": "delegate_chat",
     "description": (
         "Chuyển yêu cầu của học viên sang Trợ lý Chat xử lý (hỏi bài học, tra khóa học, "
-        "mở trang/điều hướng, xem tiến độ, đọc ảnh đính kèm, tìm web, bộ nhớ, GitHub, "
+        "xem tiến độ, đọc ảnh đính kèm, bộ nhớ, "
         "hoặc bất kỳ câu hỏi kiến thức/dữ liệu nào). Luôn gọi công cụ này trừ lời chào cực ngắn."
     ),
     "parameters": {

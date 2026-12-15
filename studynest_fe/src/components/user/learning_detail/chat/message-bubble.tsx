@@ -3,7 +3,6 @@
 import { memo, useState } from "react";
 import { Bot } from "pulsoicon-react";
 import { TutorMessage, MessageSource } from "@/types/user/tutor-chat";
-import { AgentActivity } from "../agent/agent-activity";
 import MarkdownRenderer from "./markdown-renderer";
 import { SourceList } from "./chat-chips";
 import { getImageUrl } from "@/lib/utils/helpers/image";
@@ -73,18 +72,17 @@ function MessageBubble({ message, onSourceClick, currentLessonId }: Props) {
           <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-primary-pastel bg-primary-light text-primary">
             <Bot animated={false} className="h-3.5 w-3.5" />
           </span>
-          <span className="text-xs font-semibold text-foreground">Mây Mây Co-Pilot</span>
+          <span className="text-xs font-semibold text-foreground">Mây Mây</span>
           {message.isStreaming && (
             <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2 py-0.5 text-[10px] font-medium text-primary">
               <span className="h-1.5 w-1.5 animate-ping rounded-full bg-primary" />
-              Live
+              Đang trả lời
             </span>
           )}
         </div>
         {timeStr && <span className="text-[10px] tabular-nums text-muted-foreground">{timeStr}</span>}
       </div>
 
-      <AgentActivity events={message.activity} running={message.isStreaming} />
 
       {/* Content */}
       {message.content && (
@@ -105,7 +103,7 @@ function MessageBubble({ message, onSourceClick, currentLessonId }: Props) {
               />
             ))}
           </div>
-          <span className="text-xs font-medium text-primary">Mây Mây đang khởi động vòng lặp công cụ…</span>
+          <span className="text-xs font-medium text-primary">Mây Mây đang chuẩn bị trả lời…</span>
         </div>
       )}
 

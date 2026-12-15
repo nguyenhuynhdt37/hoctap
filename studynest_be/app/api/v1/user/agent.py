@@ -20,7 +20,6 @@ from app.agent.runtime import AgentService
 from app.core.deps import AuthorizationService
 from app.core.security import AuthError
 from app.core.settings import settings
-from app.schemas.auth.github import GitHubConnectFinishRequest
 from app.services.shares.auth import AuthService
 from app.db.models.agent import AgentEvent
 from app.db.sesson import AsyncSessionLocal, get_session
@@ -46,9 +45,8 @@ async def create_session(body: CreateSession, service: AgentService = Depends(ag
 @router.get('/tools')
 async def tool_status(service: AgentService = Depends(agent_service)):
     await service.principal_async()
-    from app.agent.mcp_client import status
     from app.agent.tools import REGISTRY
-    mcp = await status() if settings.AGENT_MCP_ENABLED else {'connected': False, 'tools': []}
+    mcp = {'connected': False, 'tools': []}
     return {'mcp': mcp, 'internal_tools': [name for name in REGISTRY if not name.startswith('mcp.')]}
 
 
@@ -141,11 +139,20 @@ async def metrics(service: AgentService = Depends(agent_service)):
 
 
 @router.get('/conversation')
-async def account_conversation(before: UUID | None = None, service: AgentService = Depends(agent_service)):
+async def account_conversation(before: UUID | None = None, thread_id: UUID | None = None, service: AgentService = Depends(agent_service)):
     from app.db.models.database import TutorChatMessages
     from sqlalchemy.orm import selectinload
     await service.principal_async()
-    thread = (await service.tutor.get_or_create_account_thread(service.user.id))['thread']
+    if thread_id:
+        from app.db.models.database import TutorChatThreads
+        owned = await service.db.scalar(select(TutorChatThreads.id).where(
+            TutorChatThreads.id == thread_id, TutorChatThreads.user_id == service.user.id,
+            TutorChatThreads.scope == 'account', TutorChatThreads.is_deleted.is_(False)))
+        if not owned:
+            raise HTTPException(404, 'Không tìm thấy đoạn chat')
+        thread = await service.tutor.get_thread_by_id(service.user.id, thread_id)
+    else:
+        thread = (await service.tutor.get_or_create_account_thread(service.user.id))['thread']
     query = select(TutorChatMessages).where(TutorChatMessages.thread_id == UUID(thread['id']), TutorChatMessages.user_id == service.user.id)
     if before:
         cursor = await service.db.scalar(select(TutorChatMessages).where(TutorChatMessages.id == before,
@@ -156,10 +163,51 @@ async def account_conversation(before: UUID | None = None, service: AgentService
         query = query.where(tuple_(TutorChatMessages.created_at, TutorChatMessages.id) < (cursor.created_at, cursor.id))
     rows = (await service.db.scalars(query.options(selectinload(TutorChatMessages.tutor_chat_images)).order_by(TutorChatMessages.created_at.desc(), TutorChatMessages.id.desc()).limit(51))).all()
     selected = rows[:50]
-    from app.agent.activity import for_messages
-    activity = await for_messages(service.db, service.user.id, [row.id for row in selected if row.role == 'assistant'])
-    return {'thread': thread, 'messages': [{'id':str(row.id),'role':row.role,'content':row.content,'sources':row.sources or [],'created_at':row.created_at.isoformat(),'activity':activity.get(str(row.id),[]),'images':[{'id':str(image.id),'url':image.url,'file_size':image.file_size,'mime_type':image.mime_type,'ocr_text':''} for image in row.tutor_chat_images]} for row in reversed(selected)],
+    return {'thread': thread, 'messages': [{'id':str(row.id),'role':row.role,'content':row.content,'sources':row.sources or [],'created_at':row.created_at.isoformat(),'activity':[],'images':[{'id':str(image.id),'url':image.url,'file_size':image.file_size,'mime_type':image.mime_type,'ocr_text':''} for image in row.tutor_chat_images]} for row in reversed(selected)],
             'before': str(selected[-1].id) if len(rows)>50 else None}
+
+
+@router.get('/conversations')
+async def conversation_history(before: UUID | None = None, service: AgentService = Depends(agent_service)):
+    from app.db.models.database import TutorChatThreads, TutorChatMessages
+    from sqlalchemy import tuple_
+    await service.principal_async()
+    query = select(TutorChatThreads).where(TutorChatThreads.user_id == service.user.id,
+        TutorChatThreads.scope == 'account', TutorChatThreads.is_deleted.is_(False))
+    if before:
+        cursor = await service.db.scalar(query.where(TutorChatThreads.id == before))
+        if not cursor:
+            raise HTTPException(404, 'Không tìm thấy đoạn chat')
+        query = query.where(tuple_(TutorChatThreads.updated_at, TutorChatThreads.id) < (cursor.updated_at, cursor.id))
+    rows = (await service.db.scalars(query.order_by(TutorChatThreads.updated_at.desc(), TutorChatThreads.id.desc()).limit(51))).all()
+    ids = [row.id for row in rows[:50]]
+    first = select(TutorChatMessages.thread_id, TutorChatMessages.content).where(
+        TutorChatMessages.thread_id.in_(ids), TutorChatMessages.user_id == service.user.id,
+        TutorChatMessages.role == 'user').distinct(TutorChatMessages.thread_id).order_by(
+            TutorChatMessages.thread_id, TutorChatMessages.created_at, TutorChatMessages.id)
+    titles = {row[0]: row[1] for row in (await service.db.execute(first)).all()} if ids else {}
+    return {'items': [{'id': str(row.id), 'title': (titles.get(row.id) or 'Đoạn chat mới')[:100],
+        'updated_at': row.updated_at.isoformat()} for row in rows[:50]],
+        'before': str(rows[49].id) if len(rows) > 50 else None}
+
+
+@router.post('/conversation/{thread_id}/select')
+async def select_conversation(thread_id: UUID, service: AgentService = Depends(agent_service)):
+    from app.db.models.database import TutorChatThreads
+    from sqlalchemy import text, update
+    await service.principal_async()
+    await service.db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:key,0))'),
+        {'key': f'account-thread:{service.user.id}'})
+    owned = await service.db.scalar(select(TutorChatThreads).where(TutorChatThreads.id == thread_id,
+        TutorChatThreads.user_id == service.user.id, TutorChatThreads.scope == 'account', TutorChatThreads.is_deleted.is_(False)))
+    if not owned:
+        raise HTTPException(404, 'Không tìm thấy đoạn chat')
+    await service.db.execute(update(TutorChatThreads).where(TutorChatThreads.user_id == service.user.id,
+        TutorChatThreads.scope == 'account', TutorChatThreads.is_active.is_(True)).values(is_active=False))
+    await service.db.flush()
+    owned.is_active = True
+    await service.db.commit()
+    return await account_conversation(thread_id=thread_id, service=service)
 
 
 @router.post('/conversation/new', status_code=201)
@@ -180,39 +228,6 @@ async def new_account_conversation(service: AgentService = Depends(agent_service
     return {'thread': thread, 'messages': [], 'before': None}
 
 
-@router.get('/github')
-async def github_status(service: AgentService = Depends(agent_service)):
-    from app.agent.github_connection import connection_status
-    await service.principal_async()
-    return await connection_status(service.db, service.user.id)
-
-
-@router.post('/github/connect')
-async def github_connect(
-    response: Response,
-    authorization: AuthorizationService = Depends(AuthorizationService),
-    service: AgentService = Depends(agent_service),
-):
-    from app.agent.github_connection import begin
-    await service.principal_async()
-    identity = await authorization.get_current_identity()
-    response.headers['Cache-Control'] = 'no-store'
-    return await begin(service.db, identity.user_id, identity.sid, jkt=identity.jkt)
-
-
-@router.post('/github/finish')
-async def github_connect_finish(
-    body: GitHubConnectFinishRequest,
-    response: Response,
-    authorization: AuthorizationService = Depends(AuthorizationService),
-    service: AgentService = Depends(agent_service),
-):
-    from app.agent.github_connection import finish_dpop_connection_async
-    identity = await authorization.get_current_identity()
-    response.headers['Cache-Control'] = 'no-store'
-    return await finish_dpop_connection_async(service.db, identity, body.handle.get_secret_value())
-
-
 @router.get('/github/callback')
 async def github_callback_async(
     request: Request,
@@ -226,15 +241,11 @@ async def github_callback_async(
     return await callback_response_async(request, state, code, error, auth_service, authorization)
 
 
-@router.delete('/github')
-async def github_disconnect(service: AgentService = Depends(agent_service)):
-    from app.agent.github_connection import GitHubConnection
+@router.api_route('/github', methods=['GET', 'POST', 'DELETE'])
+@router.api_route('/github/{path:path}', methods=['GET', 'POST', 'DELETE'])
+async def retired_repo_connection(path: str = '', service: AgentService = Depends(agent_service)):
     await service.principal_async()
-    row = await service.db.get(GitHubConnection, service.user.id)
-    if row:
-        await service.db.delete(row)
-        await service.db.commit()
-    return {'connected': False}
+    raise HTTPException(410, 'Kết nối repo GitHub của chatbot đã được gỡ.')
 
 
 from pydantic import BaseModel, Field, ConfigDict, field_validator

@@ -6,12 +6,13 @@ import LearningDetail from "@/components/user/learning_detail";
 import type { LearningCourseData } from "@/types/user/learning";
 import { BookOpen } from "pulsoicon-react";
 
-export default function LearningLoader({ slug, openTutor, lessonId, sectionId, preferQuiz }: {
+export default function LearningLoader({ slug, openTutor, lessonId, sectionId, preferQuiz, sourceTime }: {
   slug: string;
   openTutor?: boolean;
   lessonId?: string;
   sectionId?: string;
   preferQuiz?: boolean;
+  sourceTime?: number;
 }) {
   const { data, error, isValidating, mutate } = useProtectedPageSWR<LearningCourseData>(`/learning/${encodeURIComponent(slug)}`);
 
@@ -52,7 +53,7 @@ export default function LearningLoader({ slug, openTutor, lessonId, sectionId, p
 
   return (
     <PageDataScope>
-      <LearningDetail courseData={data} openTutor={openTutor} lessonId={lessonId} sectionId={sectionId} preferQuiz={preferQuiz} />
+      <LearningDetail courseData={data} openTutor={openTutor} lessonId={lessonId} sectionId={sectionId} preferQuiz={preferQuiz} sourceTime={sourceTime} />
     </PageDataScope>
   );
 }

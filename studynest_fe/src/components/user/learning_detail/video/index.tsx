@@ -15,7 +15,6 @@ import QuizModal from "./quiz-modal";
 import VideoOverlays from "./video-overlays";
 import YouTubePlayer from "./youtube-player";
 import { useLearningAgent, useAgentAction, useAgentSnapshot } from "../agent/agent-context";
-import { numberArg, waitForState } from "../agent/action-registry";
 import { submitQuizAttempt } from "../quiz/submit-attempt";
 
 declare global {
@@ -279,60 +278,10 @@ export default function VideoLesson({
     execute: async () => readVideo(),
     verify: (result) => Number.isFinite((result as { current_time: number }).current_time),
   });
-  useAgentAction("video.seek", {
-    execute: async (args, signal) => {
-      const state = readVideo();
-      const seconds = numberArg(
-        { timestamp_seconds: args.timestamp_seconds ?? args.seconds ?? args.current_time },
-        "timestamp_seconds",
-        0,
-        state.duration,
-      );
-      if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-      playerRef.current.seekTo(seconds, true);
-      await waitForState(() => Math.abs(readVideo().current_time - seconds) < 1.5, signal);
-      return { ...readVideo(), requested_timestamp: seconds, verified: true };
-    },
-    verify: (result) => Boolean((result as { verified?: boolean }).verified),
-  });
-  useAgentAction("video.play", {
-    execute: async (_args, signal) => {
-      readVideo();
-      if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-      playerRef.current.playVideo();
-      await waitForState(() => readVideo().is_playing, signal);
-      return { ...readVideo(), verified: true };
-    },
-    verify: (result) => Boolean((result as { is_playing: boolean }).is_playing),
-  });
-  useAgentAction("video.pause", {
-    execute: async (_args, signal) => {
-      readVideo();
-      if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-      playerRef.current.pauseVideo();
-      await waitForState(() => [-1, 0, 2, 5].includes(readVideo().player_state), signal);
-      return { ...readVideo(), verified: true };
-    },
-    verify: (result) => (result as { is_playing: boolean }).is_playing === false,
-  });
-  useAgentAction("video.set_playback_rate", {
-    execute: async (args, signal) => {
-      readVideo();
-      const rate = numberArg(
-        { playback_rate: args.playback_rate ?? args.rate },
-        "playback_rate",
-        0.25,
-        2,
-      );
-      const allowed = playerRef.current.getAvailablePlaybackRates();
-      if (!allowed.includes(rate)) throw new Error("Video không hỗ trợ tốc độ này.");
-      if (signal.aborted) throw new DOMException("Đã hủy", "AbortError");
-      playerRef.current.setPlaybackRate(rate);
-      await waitForState(() => readVideo().playback_rate === rate, signal);
-      return { ...readVideo(), verified: true };
-    },
-    verify: (result) => Boolean((result as { verified?: boolean }).verified),
-  });
+
+
+
+
 
   // ── YOUTUBE PLAYER TRACKING (UNIQUE WATCHED SEGMENTS) ──
   const handlePlayerReady = useCallback((event: any) => {
@@ -439,16 +388,16 @@ export default function VideoLesson({
 
   // Đăng ký window helpers cho NotesTab & Seek từ Heatmap
   const seekToSeconds = useCallback((timeSeconds: number) => {
-    if (playerRef.current?.seekTo) {
+    if (isReady && playerRef.current?.seekTo) {
       try {
         previousTimeRef.current = timeSeconds;
         lastCheckTimeRef.current = Date.now();
         playerRef.current.seekTo(timeSeconds, true);
-      } catch {
-        // Ignore
-      }
+        return true;
+      } catch { return false; }
     }
-  }, []);
+    return false;
+  }, [isReady]);
 
   useEffect(() => {
     (window as any)[`seekVideo_${lesson.id}`] = seekToSeconds;

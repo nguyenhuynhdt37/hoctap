@@ -323,6 +323,8 @@ class LLMService:
         if mime_type == "application/json":
             messages.append({"role": "system", "content": "Return only valid JSON matching the requested structure, without Markdown fences. Objects and arrays are allowed."})
         messages.append({"role": "user", "content": self._multimodal_content(prompt, images)})
+        if self.messages_override is not None:
+            messages = self.messages_override
         payload = {"model": self.model_override or await get_chat_model(), "messages": messages,
                    "temperature": temperature, "max_tokens": max_output_tokens, "stream": True,
                    "stream_options": {"include_usage": True}}

@@ -1,52 +1,53 @@
-"""Voice schema translation and safe shared-tool dispatch, no provider network."""
-import asyncio
+"""Voice delegates to the same bounded answer path; no provider network."""
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 from uuid import uuid4
 import pytest
 from fastapi import HTTPException
-from app.agent.voice import VoiceAgentAdapter, live_schema
-from app.agent.tools import Patch
+from app.agent import voice
 
 
-def test_live_schema_resolves_patch_refs_without_unsupported_keys():
-    schema=live_schema(Patch.model_json_schema())
-    hunk=schema['properties']['patches']['items']
-    assert hunk['type']=='object'
-    assert hunk['properties']['replacement']['type']=='string'
-    assert '$ref' not in str(schema) and '$defs' not in str(schema)
-    assert schema['required']==['exercise_id','base_revision','patches']
-
-@pytest.mark.asyncio
-async def test_voice_uses_transcript_shared_policy_and_stable_call_id():
-    relay=SimpleNamespace(user=SimpleNamespace(id=uuid4()),user_text='Tua video về phút 3',sources=[],emit=AsyncMock())
-    adapter=VoiceAgentAdapter(relay,uuid4(),uuid4());adapter.names={'video__seek':'video.seek'}
-    async def execute(*args,**kwargs):
-        assert args[3]=='video.seek' and args[4]=={'seconds':180}
-        assert kwargs['message']==relay.user_text
-        assert kwargs['idempotency_key'].endswith(':call1')
-        return {'verified':True,'actual_time':180}
-    with patch('app.agent.voice.execute_external_tool_async',execute):
-        result=await adapter.call_async('video__seek',{'seconds':180},'call1')
-    assert result['verified'] is True
-
-@pytest.mark.asyncio
-async def test_voice_unknown_denied_and_failed_calls_never_report_verified():
-    relay=SimpleNamespace(user=SimpleNamespace(id=uuid4()),user_text='',sources=[],emit=AsyncMock())
-    adapter=VoiceAgentAdapter(relay,uuid4(),uuid4());adapter.names={'video__seek':'video.seek'}
-    assert not (await adapter.call_async('checkout',{},'x'))['verified']
-    with patch('app.agent.voice.execute_external_tool_async',AsyncMock(side_effect=HTTPException(403,'No permission'))):
-        result=await adapter.call_async('video__seek',{'seconds':180},'call2')
-    assert result=={'verified':False,'error':'No permission'}
+def adapter():
+    relay = SimpleNamespace(user=SimpleNamespace(id=uuid4()), user_text='', sources=[], emit=AsyncMock())
+    return voice.VoiceAgentAdapter(relay, uuid4(), uuid4())
 
 
 @pytest.mark.asyncio
-async def test_voice_tool_uses_captured_intent_after_transcript_reset():
-    relay=SimpleNamespace(user=SimpleNamespace(id=uuid4()),user_text='',sources=[],emit=AsyncMock())
-    adapter=VoiceAgentAdapter(relay,uuid4(),uuid4());adapter.names={'video__seek':'video.seek'}
-    async def execute(*args,**kwargs):
-        assert kwargs['message']=='Tua video về phút 3'
-        return {'verified':True,'actual_time':180}
-    with patch('app.agent.voice.execute_external_tool_async',execute):
-        result=await adapter.call_async('video__seek',{'seconds':180},'captured-call',user_message='Tua video về phút 3')
-    assert result['verified']
+async def test_voice_declares_only_answer_delegate():
+    declarations = await adapter().declarations_async()
+    assert [tool['name'] for tool in declarations] == ['delegate_chat']
+
+
+@pytest.mark.asyncio
+async def test_voice_retired_actions_never_dispatch(monkeypatch):
+    delegate = AsyncMock()
+    monkeypatch.setattr(voice, 'delegate_voice_turn_async', delegate)
+    for name in ['video__seek', 'editor.apply_patch', 'mcp.browser_click', 'api.request', 'data.query_account']:
+        result = await adapter().call_async(name, {}, 'forged')
+        assert not result['verified'] and not result['persisted']
+    delegate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_voice_captured_request_uses_stable_owner_session_and_idempotency(monkeypatch):
+    current = adapter()
+    delegate = AsyncMock(return_value={'verified':True, 'persisted':True, 'spoken_reply':'Giải thích'})
+    monkeypatch.setattr(voice, 'delegate_voice_turn_async', delegate)
+    for _ in range(2):
+        result = await current.call_async('delegate_chat', {}, 'same-call', user_message='Giải thích bài này')
+        assert result['verified'] and result['persisted']
+    first, second = delegate.await_args_list
+    assert first.args == (current.relay.user, current.auth_sid, current.session_id, 'Giải thích bài này')
+    assert first.kwargs['idempotency_key'] == second.kwargs['idempotency_key']
+    assert first.kwargs['idempotency_key'].endswith(':same-call')
+
+
+@pytest.mark.asyncio
+async def test_voice_failed_or_empty_request_never_reports_saved(monkeypatch):
+    current = adapter()
+    delegate = AsyncMock(side_effect=HTTPException(403, 'Không có quyền'))
+    monkeypatch.setattr(voice, 'delegate_voice_turn_async', delegate)
+    assert not (await current.call_async('delegate_chat', {}, 'empty'))['persisted']
+    delegate.assert_not_awaited()
+    result = await current.call_async('delegate_chat', {'request':'Hỏi bài'}, 'denied')
+    assert result == {'verified':False, 'persisted':False, 'spoken_reply':'Không có quyền'}

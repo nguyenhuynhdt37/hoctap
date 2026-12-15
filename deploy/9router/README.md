@@ -1,21 +1,36 @@
-# 9Router local (Docker)
+# 9Router chạy trên máy
 
-Chạy cùng `docker compose up -d` (service `router`, cổng máy host `127.0.0.1:20130` (trong container vẫn 20128), trong mạng compose là `http://router:20128/v1`).
+9Router chạy riêng trên máy host, ngoài vòng đời Docker Compose của Mây Mây.
 
-Dữ liệu (provider đã đăng nhập, API key, DB) nằm ở `deploy/9router/data/` — **chứa secret, đã gitignore, không commit**.
+## Khởi động
 
-## Máy mới
-1. Chép thư mục `deploy/9router/data/` từ máy cũ sang (hoặc để trống rồi cấu hình lại).
-2. `docker compose up -d --build router`
-3. Mở http://localhost:20130/dashboard → đăng nhập provider, tạo API key.
-4. Điền key vào `studynest_be/.env.docker.local`:
-   ```
-   NINEROUTER_BASE_URL=http://router:20128/v1
-   NINEROUTER_API_KEY=<key tạo ở dashboard>
-   ```
-5. `docker compose restart backend`
+```sh
+9router --host 0.0.0.0 --port 20128 --no-browser
+```
 
-## Đưa sang máy khác (không cài lại gì)
-- Máy cũ: `make router-export` → tạo `9router-data.tgz` (chứa secret, gửi qua kênh an toàn).
-- Máy mới: đặt file vào thư mục gốc repo, `make router-import`. Router chạy luôn với provider và key cũ.
-- Dashboard: http://localhost:20130/dashboard (mật khẩu dev `123456`, đặt trong compose).
+Mở http://localhost:20128/dashboard để đăng nhập provider, tạo API key và cấu hình model.
+Bind `0.0.0.0` để backend trong Docker truy cập được 9Router trên máy host.
+
+## Kết nối backend
+
+Compose mặc định dùng `http://host.docker.internal:20128/v1` và khai báo host gateway
+cho backend. Có thể ghi đè bằng biến `NINEROUTER_BASE_URL` khi chạy Compose.
+
+Điền API key vào `studynest_be/.env.docker.local` (không commit):
+
+```dotenv
+LLM_PROVIDER=9router
+NINEROUTER_API_KEY=<key tạo ở dashboard>
+```
+
+Áp dụng thay đổi bằng `docker compose up -d --no-deps backend`.
+Backend chạy trực tiếp trên máy dùng `NINEROUTER_BASE_URL=http://localhost:20128/v1`.
+
+## Dữ liệu
+
+Provider, API key và cấu hình native nằm trong `~/.9router/` — chứa secret, không commit.
+Xuất/nhập cấu hình bằng chức năng Database trong Settings của dashboard.
+
+Dữ liệu Docker cũ trong `deploy/9router/data/` được giữ để khôi phục nếu cần và vẫn
+được gitignore. Các lệnh `make router-export` / `make router-import` dành cho Docker
+đã được bỏ; Compose không còn service `router`.

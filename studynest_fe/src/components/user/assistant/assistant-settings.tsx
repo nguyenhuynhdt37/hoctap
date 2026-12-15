@@ -7,10 +7,9 @@ import { Select } from "@/components/ui/input";
 import { Alert } from "@/components/ui/states";
 import api from "@/lib/utils/fetcher/client/axios";
 import { MemoryControls } from "../learning_detail/agent/memory-controls";
-import { GitHubConnection } from "./github-connection";
 import { useAssistantVoice } from "./voice-provider";
 
-const tabs = ["Giọng nói", "Bộ nhớ", "GitHub"] as const;
+const tabs = ["Giọng nói", "Bộ nhớ"] as const;
 
 export function AssistantSettings() {
   const [open, setOpen] = useState(false);
@@ -32,7 +31,6 @@ export function AssistantSettings() {
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {tab === "Giọng nói" && <VoicePreferences />}
         {tab === "Bộ nhớ" && <MemoryControls embedded />}
-        {tab === "GitHub" && <GitHubConnection embedded />}
       </div>
     </section>}
   </>;
@@ -69,12 +67,12 @@ function VoicePreferences() {
     catch { setError("Chưa lưu được cài đặt. Vui lòng thử lại."); }
     finally { setBusy(false); }
   }}>
-    <Select label="Giọng đọc (Qwen 3.8 Omni Realtime)" value={values.voice} disabled={disabled} onChange={event => setValues(current => ({ ...current, voice: event.target.value }))}>
+    <Select label="Giọng đọc" value={values.voice} disabled={disabled} onChange={event => setValues(current => ({ ...current, voice: event.target.value }))}>
       {QWEN_VOICE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
     </Select>
     <label className="block text-sm">Nhịp nói · {values.speed.toFixed(2)}×<input aria-label="Tốc độ đọc" className="mt-3 block w-full accent-primary" type="range" min="0.75" max="1.25" step="0.05" value={values.speed} disabled={disabled} onChange={event => setValues(current => ({ ...current, speed: Number(event.target.value) }))} /></label>
     <label className="block text-sm">Lọc tiếng nhỏ · {Math.round(values.mic_threshold * 1000)}<input aria-label="Lọc tiếng nhỏ của micro" className="mt-3 block w-full accent-primary" type="range" min="0.008" max="0.045" step="0.001" value={values.mic_threshold} disabled={disabled} onChange={event => setValues(current => ({ ...current, mic_threshold: Number(event.target.value) }))} /></label>
-    <p className="text-xs leading-relaxed text-muted-foreground">Tăng mức lọc nếu tiếng nền dễ ngắt lời. Trợ lý trò chuyện trực tiếp bằng Qwen 3.8 Omni Flash Realtime.</p>
+    <p className="text-xs leading-relaxed text-muted-foreground">Tăng mức lọc nếu tiếng nền dễ ngắt lời. Cài đặt này áp dụng cho cuộc gọi với trợ lý.</p>
     {voice?.active && <Alert variant="info" className="text-xs">Kết thúc cuộc gọi hiện tại để đổi cài đặt giọng nói.</Alert>}
     {error && <Alert variant="warning" className="text-xs">{error}</Alert>}
     {saved && <p role="status" className="text-xs text-primary">Đã lưu cài đặt cho tài khoản của bạn.</p>}

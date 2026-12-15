@@ -46,12 +46,12 @@ async def test_old_images_require_explicit_model_request(principal, monkeypatch)
         await svc._assert_running_async(UUID(followup['id']))
         read.reset_mock()
         ctx = await svc._context_async()
-        assert svc.vision_images == [] and ctx['images'] == []
-        assert ctx['image_history']
+        assert svc.vision_images == []
         read.assert_not_awaited()
         assert ctx['account']['display_name'] == 'Agent isolated test'
         await view_images(svc, Empty())
         assert svc.vision_images[0]['data'] == b'pixels'
-        # Context refresh after a tool must preserve the explicitly selected pixels.
+        # An explicit followup loads only this owner's conversation images.
+        svc.run.message = 'Giải thích ảnh vừa gửi'
         await svc._context_async()
         assert svc.vision_images[0]['data'] == b'pixels'

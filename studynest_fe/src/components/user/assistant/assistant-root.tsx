@@ -7,13 +7,14 @@ import { Bot, Maximize2, Minimize2, Minus, Zap } from "pulsoicon-react";
 import { Button } from "@/components/ui/button";
 import { useUserStore } from "@/stores/user";
 import { LearningAgentProvider, useLearningAgent } from "../learning_detail/agent/agent-context";
+import { AssistantConversationProvider } from "./conversation-context";
 import { AssistantVoiceProvider, useAssistantVoice } from "./voice-provider";
 
 const AccountPanel = dynamic(() => import("./account-panel"), {
   loading: () => (
     <div role="status" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground">
       <div className="h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-      <span>Đang khởi tạo Mây Mây Co-Pilot Studio…</span>
+      <span>Đang khởi tạo Mây Mây…</span>
     </div>
   ),
 });
@@ -87,7 +88,7 @@ function AssistantSurface() {
   }, []);
 
   // Ẩn trợ lý nổi trên trang ký hợp đồng toàn màn hình để giữ không gian pháp lý tập trung
-  if (pathname?.startsWith("/welcome/sign-contract")) {
+  if (pathname?.startsWith("/welcome/sign-contract") || pathname === "/chat-sql" || pathname === "/chat") {
     return null;
   }
 
@@ -101,8 +102,8 @@ function AssistantSurface() {
             setLoaded(true);
             updateOpen(true);
           }}
-          aria-label="Mở Mây Mây Trợ lý (⌘J)"
-          title="Mây Mây Trợ lý (⌘J)"
+          aria-label="Mở Trợ lý Mây Mây (⌘J)"
+          title="Trợ lý Mây Mây (⌘J)"
           className={`group fixed right-0 ${
             voice?.active ? "bottom-36" : "bottom-1/3"
           } z-50 flex items-center gap-2 rounded-l-2xl border border-r-0 border-primary-pastel/90 bg-surface/92 py-2 pl-2 pr-2 shadow-[-6px_8px_28px_-8px_rgba(53,111,167,0.28)] backdrop-blur-xl transition-all duration-300 hover:border-primary hover:bg-primary-light/95 hover:pr-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
@@ -153,7 +154,7 @@ function AssistantSurface() {
       {loaded && (
         <section
           data-agent-private
-          aria-label="Mây Mây · Co-Pilot Studio"
+          aria-label="Mây Mây"
           className={`${
             open ? "flex" : "hidden"
           } fixed bottom-4 left-3 right-3 z-50 flex-col overflow-hidden rounded-3xl border border-primary-pastel bg-surface/95 shadow-[0_24px_64px_rgba(40,92,144,0.22)] backdrop-blur-xl transition-all duration-300 sm:left-auto sm:right-4 ${
@@ -210,12 +211,15 @@ export default function AssistantRoot({ children }: { children: React.ReactNode;
   const pathname = usePathname();
   // Một Co-Pilot duy nhất cho học viên và giảng viên; không hoạt động trong khu vực quản trị.
   const allowed = Boolean(roles?.some(role => role === "USER" || role === "LECTURER")) && !pathname.startsWith("/admin");
+  if (!userId || !allowed) return children;
   return (
     <LearningAgentProvider key={userId || "anonymous"}>
+      <AssistantConversationProvider>
       <AssistantVoiceProvider>
         {children}
         {userId && allowed && <AssistantSurface />}
       </AssistantVoiceProvider>
+      </AssistantConversationProvider>
     </LearningAgentProvider>
   );
 }

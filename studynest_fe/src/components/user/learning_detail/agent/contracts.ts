@@ -1,24 +1,3 @@
-export type PermissionMode = 'autoPilot' | 'default' | 'plan';
-
-export interface XRayTarget {
-  target_id?: string;
-  tag: string;
-  role: string;
-  name: string;
-  text: string;
-  href?: string;
-  rect: { x: number; y: number; width: number; height: number };
-}
-
-export interface TelekinesisAction {
-  id: string;
-  kind: 'scan' | 'click' | 'fill' | 'scroll' | 'highlight' | 'video' | 'tab' | 'quiz' | 'editor';
-  label: string;
-  note?: string;
-  rect?: { x: number; y: number; width: number; height: number };
-  timestamp: number;
-}
-
 export interface ScreenContextSnapshot {
   schema_version: 1;
   page_instance_id: string;
@@ -62,17 +41,3 @@ export interface AgentEvent {
   timestamp: string;
   payload: Record<string, unknown>;
 }
-export interface ScreenActionResult {
-  name: string;
-  arguments: Record<string, unknown>;
-  verified: boolean;
-  error?: string;
-}
-export interface AgentApproval {
-  approval_id: string;
-  tool_name: string;
-  arguments: Record<string, unknown>;
-  preview?: unknown;
-  expires_at?: string;
-}
-export interface EditorPatch { file_id: string; start: number; end: number; expected_text: string; replacement: string }

@@ -278,7 +278,7 @@ class TutorChatService:
             TutorChatThreads.is_active.is_(True), TutorChatThreads.is_deleted.is_(False)))
         if thread is None:
             thread = TutorChatThreads(user_id=user_id, course_id=None, lesson_id=None,
-                scope='account', is_active=True, is_deleted=False, title='Hannes — trợ lý của bạn')
+                scope='account', is_active=True, is_deleted=False, title='Đoạn chat mới')
             self.db.add(thread)
             await self.db.flush()
         if commit:

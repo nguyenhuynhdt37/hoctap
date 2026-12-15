@@ -238,7 +238,7 @@ async def compact_thread_once(user_id,thread_id):
             await db.commit()
         return True
 
-async def conversation_context(db,user_id,thread_id,*,recent_limit=6,current_message_id=None):
+async def conversation_context(db,user_id,thread_id,*,recent_limit=6,current_message_id=None,unprocessed_limit=None):
     from app.agent.memory import MemoryService
     thread=await owned_thread(db,user_id,thread_id)
     if not thread:
@@ -252,17 +252,17 @@ async def conversation_context(db,user_id,thread_id,*,recent_limit=6,current_mes
         from fastapi import HTTPException
         raise HTTPException(404,'Checkpoint not found')
     envelope=decode(row)
-    old,invalid=await unprocessed(db,user_id,thread_id,envelope,recent,limit=None)
+    old,invalid=await unprocessed(db,user_id,thread_id,envelope,recent,limit=unprocessed_limit)
     state=envelope.get('checkpoint',{'notes':[]})
     if invalid or not await evidence_owned(db,user_id,thread_id,refs(state),envelope.get('validated_tool_refs',[])):
-        envelope={};state={'notes':[]};old,_=await unprocessed(db,user_id,thread_id,{},recent,limit=None)
+        envelope={};state={'notes':[]};old,_=await unprocessed(db,user_id,thread_id,{},recent,limit=unprocessed_limit)
     needs=bool(old and envelope.get('pending') and envelope.get('compaction_policy')=='model_window_80')  # Already requested by a measured window trigger.
     # Small unprocessed suffix stays verbatim. A larger backlog is explicit and retrievable, never silently considered summarized.
     raw=[{'id':str(message.id),'role':message.role,'content':message.content} for message in old if message.id!=current_message_id]
     return {'checkpoint':state,'summary':json.dumps(state,ensure_ascii=False) if state['notes'] else 'Chưa có checkpoint ngữ nghĩa; phần chưa nén được đánh dấu riêng.',
             'recent':[{'id':str(message.id),'role':message.role,'content':message.content} for message in recent if message.id!=current_message_id],
             'uncompacted':raw,'compaction_needed':needs and consent['enabled'],'coverage':{'pending':needs,'unprocessed_messages_at_least':len(old),
-            'through_message_id':envelope.get('through'),'partial_message':envelope.get('partial'),'evidence_tool':'memory.search_conversation'},'truncated':False}
+            'through_message_id':envelope.get('through'),'partial_message':envelope.get('partial'),'evidence_tool':'memory.search_conversation'},'truncated':bool(unprocessed_limit is not None and len(old) >= unprocessed_limit)}
 
 
 def schedule(user_id,thread_id):
