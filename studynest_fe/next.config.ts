@@ -33,20 +33,11 @@ const socket = parseCspUrl(
   ["wss:", "ws:"],
 );
 const derivedSocket = backend?.origin.replace(/^http/, "ws");
-const frontendUrl = parseCspUrl(
-  process.env.NEXT_PUBLIC_URL_FRONTEND || "http://localhost:3000",
-  ["https:", "http:"],
-);
-const canonicalLocalOrigin = (frontendUrl?.origin || "http://localhost:3000").replace(
-  /^(https?:\/\/)(?:127\.0\.0\.1|\[::1\]|::1)(:\d+)?$/i,
-  "$1localhost$2",
-);
-const shouldRedirectLoopbackIp =
-  isDev || /^https?:\/\/localhost(?::\d+)?$/i.test(canonicalLocalOrigin);
 const devSocket = isDev
-  ? parseCspUrl(canonicalLocalOrigin, ["https:", "http:"])
+  ? parseCspUrl(process.env.NEXT_PUBLIC_URL_FRONTEND || "http://localhost:3000", ["https:", "http:"])
       ?.origin.replace(/^http/, "ws")
   : undefined;
+const devLoopbackSocket = isDev ? "ws://127.0.0.1:3000" : undefined;
 const assetOrigins = (process.env.CSP_ASSET_ORIGINS ?? "")
   .split(",")
   .flatMap((value) => parseCspUrl(value.trim(), ["https:"])?.origin ?? []);
@@ -59,6 +50,7 @@ const reportEndpoint =
     : undefined;
 const googleSignIn = "https://accounts.google.com/gsi/";
 const youtube = "https://www.youtube.com";
+const youtubeNoCookie = "https://www.youtube-nocookie.com";
 
 const cspDirectives: Record<string, (string | undefined)[]> = {
   "default-src": ["'self'"],
@@ -69,15 +61,15 @@ const cspDirectives: Record<string, (string | undefined)[]> = {
   "style-src": ["'self'", "'unsafe-inline'", `${googleSignIn}style`],
   "img-src": [
     "'self'", "blob:", "data:", backend?.origin, ...assetOrigins,
-    ...avatarOrigins, "https://ui-avatars.com", "https://placehold.co",
+    ...avatarOrigins, "https://ui-avatars.com", "https://placehold.co", "https://i.ytimg.com",
   ],
   "font-src": ["'self'"],
   "connect-src": [
-    "'self'", backend?.origin, socket?.origin, derivedSocket, devSocket,
+    "'self'", backend?.origin, socket?.origin, derivedSocket, devSocket, devLoopbackSocket,
     googleSignIn, "https://provinces.open-api.vn",
   ],
   "media-src": ["'self'", "blob:", backend?.origin, ...assetOrigins],
-  "frame-src": [googleSignIn, `${youtube}/embed/`],
+  "frame-src": [googleSignIn, `${youtube}/embed/`, `${youtubeNoCookie}/embed/`],
   "object-src": ["'none'"],
   "base-uri": ["'self'"],
   "frame-ancestors": ["'none'"],
@@ -143,32 +135,6 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "Cache-Control", value: "no-store" },
         ],
-      },
-    ];
-  },
-  async redirects() {
-    // YouTube từ chối nhúng video khi origin là địa chỉ IP (127.0.0.1 / [::1]) -> "This video is unavailable" (Error 153).
-    // Lưu ý: Trong Next.js, điều kiện `type: "host"` tự bỏ số cổng (:3000) nên phải khớp đúng hostname `127.0.0.1` / `[::1]`.
-    // Chỉ redirect yêu cầu điều hướng trang từ trình duyệt (`Accept: text/html`) để không làm gãy healthcheck nội bộ (`wget http://127.0.0.1:3000/login`) hay API/static.
-    if (!shouldRedirectLoopbackIp) return [];
-    return [
-      {
-        source: "/:path*",
-        has: [
-          { type: "host", value: "127.0.0.1" },
-          { type: "header", key: "accept", value: ".*text/html.*" },
-        ],
-        destination: `${canonicalLocalOrigin}/:path*`,
-        permanent: false,
-      },
-      {
-        source: "/:path*",
-        has: [
-          { type: "host", value: "[::1]" },
-          { type: "header", key: "accept", value: ".*text/html.*" },
-        ],
-        destination: `${canonicalLocalOrigin}/:path*`,
-        permanent: false,
       },
     ];
   },

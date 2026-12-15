@@ -7,43 +7,47 @@ const ts = require("typescript");
 const feRoot = path.resolve(__dirname, "..");
 const srcRoot = path.join(feRoot, "src");
 
-// 1. Kiểm tra next.config.ts dùng đúng hostname không kèm port cho `type: "host"`
+// 1. Đảm bảo next.config.ts KHÔNG ép redirect 127.0.0.1 sang localhost và cấu hình CSP/Referrer-Policy đầy đủ cho YouTube
 const nextConfig = fs.readFileSync(path.join(feRoot, "next.config.ts"), "utf8");
 assert.ok(
-  !/type:\s*["']host["']\s*,\s*value:\s*["']127\.0\.0\.1:\d+["']/.test(nextConfig),
-  "next.config.ts không được gắn số cổng vào `type: \"host\"` (Next.js strip port trước khi khớp).",
+  !/destination:\s*["'`][^"'`]*localhost/.test(nextConfig),
+  "next.config.ts không được ép redirect 127.0.0.1 sang localhost.",
 );
 assert.ok(
-  /type:\s*["']host["']\s*,\s*value:\s*["']127\.0\.0\.1["']/.test(nextConfig),
-  "next.config.ts phải redirect host `127.0.0.1` sang `localhost`.",
+  nextConfig.includes('key: "Referrer-Policy", value: "strict-origin-when-cross-origin"'),
+  "next.config.ts phải thiết lập header Referrer-Policy: strict-origin-when-cross-origin.",
 );
 assert.ok(
-  /type:\s*["']host["']\s*,\s*value:\s*["']\[::1\]["']/.test(nextConfig),
-  "next.config.ts phải redirect host `[::1]` sang `localhost`.",
-);
-assert.ok(
-  /key:\s*["']accept["']\s*,\s*value:\s*["']\.\*text\/html\.\*["']/.test(nextConfig),
-  "next.config.ts phải giới hạn redirect theo Accept text/html để không làm gãy Docker healthcheck wget.",
+  nextConfig.includes("https://www.youtube-nocookie.com"),
+  "next.config.ts phải cho phép https://www.youtube-nocookie.com/embed/ trong CSP frame-src.",
 );
 
-// 2. Kiểm tra pre-hydration guard ở root layout
+// 2. Đảm bảo root layout khai báo metadata referrer và không ép window.location.replace sang localhost
 const layoutSource = fs.readFileSync(path.join(srcRoot, "app/layout.tsx"), "utf8");
 assert.ok(
-  layoutSource.includes('host === "127.0.0.1"') && layoutSource.includes("window.location.replace("),
-  "layout.tsx phải có client guard chuyển 127.0.0.1 về localhost trước khi hydrate.",
+  layoutSource.includes('referrer: "strict-origin-when-cross-origin"'),
+  "layout.tsx phải khai báo metadata referrer: strict-origin-when-cross-origin.",
+);
+assert.ok(
+  !layoutSource.includes('"//localhost"'),
+  "layout.tsx không được ép redirect 127.0.0.1 sang localhost.",
 );
 
-// 3. Kiểm tra youtube-player.tsx không gắn trực tiếp origin là IP trần
+// 3. Đảm bảo youtube-player.tsx không redirect sang localhost, truyền origin/widget_referrer phía client và có fallback youtube-nocookie
 const playerSource = fs.readFileSync(
   path.join(srcRoot, "components/user/learning_detail/video/youtube-player.tsx"),
   "utf8",
 );
 assert.ok(
-  playerSource.includes("isLoopbackIpHostname") && playerSource.includes("isRawIpHostname"),
-  "youtube-player.tsx phải loại bỏ raw IP origin và bảo vệ loopback host.",
+  !playerSource.includes("window.location.replace"),
+  "youtube-player.tsx không được redirect sang localhost.",
+);
+assert.ok(
+  playerSource.includes("widget_referrer") && playerSource.includes("youtube-nocookie.com"),
+  "youtube-player.tsx phải gắn widget_referrer trên client và hỗ trợ fallback youtube-nocookie.com.",
 );
 
-// 4. Quét toàn bộ thẻ <iframe> trong src/ đảm bảo đều có referrerPolicy="strict-origin-when-cross-origin"
+// 4. Quét toàn bộ thẻ <iframe> trong src/ đảm bảo 100% có referrerPolicy="strict-origin-when-cross-origin"
 const missingReferrerPolicy = [];
 let iframeCount = 0;
 
@@ -94,4 +98,4 @@ assert.deepEqual(
   `Các thẻ <iframe> thiếu referrerPolicy="strict-origin-when-cross-origin": ${missingReferrerPolicy.join(", ")}`,
 );
 
-console.log(`OK: YouTube 127.0.0.1 redirect, player origin guard, and ${iframeCount} iframes verified.`);
+console.log(`OK: Direct 127.0.0.1 playback (no localhost redirect), YouTube player hardening, and ${iframeCount} iframes verified.`);
