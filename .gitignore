@@ -58,3 +58,7 @@ studynest_be/backup_*.sql
 .cursor/
 .vscode/
 .archify/
+
+# 9Router local data (secrets)
+deploy/9router/data/
+9router-data.tgz

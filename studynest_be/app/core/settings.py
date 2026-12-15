@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     EMBEDDING_PROVIDER: str = "gemini"
     EMBEDDING_MODEL: str = "gemini-embedding-001"
     EMBEDDING_DIMENSIONS: int = 1536
+    # Lecture video/audio understanding calls Gemini directly (YouTube file_uri and
+    # inline audio are not routed through 9Router). Comma-separated, tried in order;
+    # the next model is used on 404 (retired model), 429 (quota) or 5xx.
+    GEMINI_MEDIA_MODELS: str = "gemini-3.5-flash,gemini-3.1-flash-lite"
 
     # Additive agent harness. Enable after migrations and release checks.
     AGENT_CONTEXT_PROVIDER: str = ""

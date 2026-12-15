@@ -658,7 +658,7 @@ class LessonService:
                                 f"ℹ️ [{lesson_id}] Không lấy được phụ đề YouTube ({yt_err}), chuyển sang fallback Gemini..."
                             )
 
-                    # Tầng 3: Video YouTube không có phụ đề -> Gemini 2.5 Flash đọc trực tiếp URL công khai
+                    # Tầng 3: Video YouTube không có phụ đề -> Gemini (GEMINI_MEDIA_MODELS) đọc trực tiếp URL công khai
                     if not description and is_youtube_id:
                         target_url = (
                             video_url or f"https://www.youtube.com/watch?v={video_id}"

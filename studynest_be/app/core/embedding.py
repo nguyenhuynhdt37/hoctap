@@ -167,9 +167,61 @@ class EmbeddingService:
             raise ValueError("Embedding provider returned a zero vector")
         return (vector / norm).tolist()
 
-    # ========== GEMINI 2.5 FLASH ==========
+    # ========== GEMINI MEDIA (video/audio) ==========
+    @staticmethod
+    def _media_models() -> list[str]:
+        models = [
+            m.strip().removeprefix("models/")
+            for m in settings.GEMINI_MEDIA_MODELS.split(",")
+            if m.strip()
+        ]
+        if not models:
+            raise ValueError("GEMINI_MEDIA_MODELS is empty")
+        return models
+
+    @staticmethod
+    def _response_text(data: dict) -> str:
+        """Join every non-thought text part; thinking models may split the answer."""
+        candidates = data.get("candidates") or [{}]
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        return "".join(
+            p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")
+        ).strip()
+
+    async def _generate_media_async(self, parts: list[dict], *, timeout: float) -> str:
+        """Call Gemini generateContent, falling back across GEMINI_MEDIA_MODELS.
+
+        Moves to the next model on 404 (model retired for this key), 429 (quota),
+        5xx or a network error; any other status is a real request error.
+        """
+        client = self._get_client()
+        last_error = "no model tried"
+        for model in self._media_models():
+            try:
+                res = await client.post(
+                    f"{self.BASE_URL}/{model}:generateContent",
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": self.API_KEY,
+                    },
+                    json={"contents": [{"parts": parts}]},
+                    timeout=timeout,
+                )
+            except httpx.RequestError as exc:
+                last_error = f"{model}: {type(exc).__name__}"
+                logger.warning("Gemini media {} network error, trying next model", model)
+                continue
+            if res.status_code == 404 or res.status_code == 429 or res.status_code >= 500:
+                last_error = f"{model}: HTTP {res.status_code}"
+                logger.warning("Gemini media {} HTTP {}, trying next model", model, res.status_code)
+                continue
+            if res.status_code != 200:
+                raise RuntimeError(f"Gemini {model} HTTP {res.status_code}: {res.text[:300]}")
+            return self._response_text(res.json())
+        raise RuntimeError(f"Mọi model Gemini media đều lỗi ({last_error})")
+
     async def extract_video_context_from_url(self, url_sharelink: str) -> str:
-        """Phân tích nội dung video YouTube công khai bằng Gemini 2.5 Flash."""
+        """Phân tích nội dung video YouTube công khai bằng Gemini (GEMINI_MEDIA_MODELS)."""
         try:
             url = unquote(url_sharelink.strip('"'))
 
@@ -199,50 +251,19 @@ class EmbeddingService:
             ## Chỉ trả về nội dung, không giải thích gì thêm.
             """
 
-            payload = {
-                "model": "gemini-2.5-flash",
-                "contents": [
-                    {
-                        "parts": [
-                            {"text": text_prompt},
-                            {"file_data": {"file_uri": url}},
-                        ]
-                    }
-                ],
-            }
-
-            # ✅ Không dùng Authorization Bearer, chỉ truyền API key qua query param
-            async with httpx.AsyncClient(timeout=600) as client:
-                res = await client.post(
-                    f"{self.BASE_URL}/gemini-2.5-flash:generateContent?key={self.API_KEY}",
-                    headers={"Content-Type": "application/json"},
-                    json=payload,
-                )
-                res.raise_for_status()
-                data = res.json()  # bạn quên dòng này
-
-            # 🔍 Trích text trả về
-            text = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
+            text = await self._generate_media_async(
+                [{"text": text_prompt}, {"file_data": {"file_uri": url}}],
+                timeout=600.0,
             )
-
             return text or "⚠️ Không nhận được phản hồi từ Gemini."
 
-        except httpx.HTTPStatusError as e:
-            raise HTTPException(
-                500,
-                f"Gemini API lỗi: {e.response.status_code} → {e.response.text}",
-            )
         except Exception as e:
             raise HTTPException(500, f"Lỗi khi phân tích video: {e}")
 
     async def extract_audio_context_from_file(self, video_path: str) -> str:
         """
         Tách track âm thanh nhẹ (16kHz mono 32kbps MP3) bằng ffmpeg rồi gửi trực tiếp
-        lên Gemini 2.5 Flash để trích xuất transcript có mốc thời gian cho RAG.
+        lên Gemini (GEMINI_MEDIA_MODELS) để trích xuất transcript có mốc thời gian cho RAG.
         Trả về chuỗi rỗng nếu không có ffmpeg hoặc video không có audio.
         """
         ffmpeg_bin = shutil.which("ffmpeg")
@@ -289,41 +310,13 @@ class EmbeddingService:
                 "Chỉ trả về nội dung Markdown, không thêm lời dẫn."
             )
 
-            payload = {
-                "contents": [
-                    {
-                        "parts": [
-                            {"text": prompt},
-                            {
-                                "inline_data": {
-                                    "mime_type": "audio/mpeg",
-                                    "data": audio_b64,
-                                }
-                            },
-                        ]
-                    }
-                ]
-            }
-
-            client = self._get_client()
-            res = await client.post(
-                f"{self.BASE_URL}/gemini-2.5-flash:generateContent",
-                headers={
-                    "Content-Type": "application/json",
-                    "x-goog-api-key": settings.GOOGLE_API_KEY,
-                },
-                json=payload,
+            return await self._generate_media_async(
+                [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": "audio/mpeg", "data": audio_b64}},
+                ],
                 timeout=300.0,
             )
-            res.raise_for_status()
-            data = res.json()
-            text = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-            )
-            return (text or "").strip()
         except Exception as exc:
             logger.warning("Audio AI extraction skipped/failed: {}", exc)
             return ""
